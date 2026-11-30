@@ -55,7 +55,7 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-void TouchGFX_Task(void *argument);
+
 /* USER CODE END FunctionPrototypes */
 
 /**
@@ -120,10 +120,6 @@ void StartDefaultTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
-void TouchGFX_Task(void *argument)
-{
-    MX_TouchGFX_Process();   // runs the TouchGFX main loop, never returns
-    for(;;) { osDelay(1); }  // safety net
-}
+
 /* USER CODE END Application */
 
