@@ -46,7 +46,8 @@ file(GLOB_RECURSE CUBEMX_SOURCES CONFIGURE_DEPENDS
 )
 
 # Preserve the selected Cortex-M33 NTZ port and heap_1 allocator.
-set(FILTERED_SOURCES "")
+set(FILTERED_SOURCES ""
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h)
 
 foreach(source IN LISTS CUBEMX_SOURCES)
     if(source MATCHES "FreeRTOS/Source/portable/")
@@ -59,7 +60,8 @@ foreach(source IN LISTS CUBEMX_SOURCES)
     endif()
 endforeach()
 
-set(CUBEMX_SOURCES ${FILTERED_SOURCES})
+set(CUBEMX_SOURCES ${FILTERED_SOURCES}
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h)
 
 list(FILTER CUBEMX_SOURCES EXCLUDE REGEX "TouchGFX/generated/simulator/")
 list(FILTER CUBEMX_SOURCES EXCLUDE REGEX "TouchGFX/simulator/")
@@ -68,6 +70,8 @@ list(REMOVE_DUPLICATES CUBEMX_SOURCES)
 
 set(STARTUP_SRC
         "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_stm32u5g9xx.s"
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h
+        ../../resources/SolarGators_drivers/Src/Watchdog.cpp
 )
 
 if(NOT EXISTS "${STARTUP_SRC}")
@@ -115,6 +119,7 @@ endforeach()
 add_executable(${PROJECT_NAME}.elf
         ${CUBEMX_SOURCES}
         ${STARTUP_SRC}
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h
 )
 
 target_include_directories(${PROJECT_NAME}.elf PRIVATE ${NODE_INCLUDES})

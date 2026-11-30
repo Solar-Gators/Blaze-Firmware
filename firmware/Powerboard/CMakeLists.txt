@@ -29,6 +29,8 @@ list(FILTER CUBEMX_SOURCES EXCLUDE REGEX ".*_template\\.c$")
 
 set(STARTUP_SRC
         "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_stm32l433xx.s"
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h
+        ../../resources/SolarGators_drivers/Src/Watchdog.cpp
 )
 
 if(NOT EXISTS "${STARTUP_SRC}")
@@ -42,7 +44,8 @@ if(NOT CUBEMX_SOURCES OR NOT STARTUP_SRC)
     message(FATAL_ERROR "Missing application sources or startup assembly for ${PROJECT_NAME}")
 endif()
 
-add_executable(${PROJECT_NAME}.elf ${CUBEMX_SOURCES} ${STARTUP_SRC})
+add_executable(${PROJECT_NAME}.elf ${CUBEMX_SOURCES} ${STARTUP_SRC}
+        ../../resources/SolarGators_drivers/Inc/Watchdog.h)
 
 target_include_directories(${PROJECT_NAME}.elf PRIVATE ${NODE_INCLUDES})
 
