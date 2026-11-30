@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "user_threads.h"
+#include "app_touchgfx.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -86,7 +87,12 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+    const osThreadAttr_t touchgfx_attr = { // define tough gfx down here inside the initializer.
+        .name = "TouchGFXTask",
+        .stack_size = 4096 * 4,
+        .priority = (osPriority_t) osPriorityNormal,
+      };
+    osThreadNew(TouchGFX_Task, NULL, &touchgfx_attr);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
