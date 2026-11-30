@@ -30,6 +30,13 @@ uint8_t ov_count = 0;
 uint8_t uv_count = 0;
 uint8_t latched_faults = VF_NONE;  // debounced OV/UV state
 
+// 64 bit math so tick * 1000 doesn't overflow after ~71 minutes
+uint32_t nowMs()
+{
+    const uint64_t ticks = osKernelGetTickCount();
+    return static_cast<uint32_t>(ticks * 1000u / osKernelGetTickFreq());
+}
+
 void publish(const VoltageSnapshot &s)
 {
     taskENTER_CRITICAL();
@@ -64,13 +71,33 @@ void debounce(bool condition, uint8_t &count, uint8_t bit)
     }
 }
 
+// turns on REG0 and sets REG2 to 3.3 V, leaving the REG1 bits alone
+bool configureRegulators()
+{
+    // REG0 has to be on for REG1/REG2 to work
+    uint8_t reg0 = 0;
+    if (bq.SubcmdReadU1(BQ769X2_SET_CONF_REG0, &reg0) != HAL_OK)
+        return false;
+    if (bq.WriteConfigU1(BQ769X2_SET_CONF_REG0, static_cast<uint8_t>(reg0 | 0x01)) != HAL_OK)
+        return false;
+
+    uint8_t reg12 = 0;
+    if (bq.SubcmdReadU1(BQ769X2_SET_CONF_REG12, &reg12) != HAL_OK)
+        return false;
+    if (bq.WriteConfigU1(BQ769X2_SET_CONF_REG12,
+                         static_cast<uint8_t>((reg12 & 0x0F) | Reg2Setting)) != HAL_OK)
+        return false;
+
+    return true;
+}
+
 }  // namespace
 
 bool initAfe()
 {
     afe_ready = false;
 
-    // reset wipes the BQ's RAM config so vcell mode has to be set every init
+    // reset wipes the BQ's RAM config so everything below has to be set every init
     if (bq.Init(&hi2c2) != HAL_OK)
         return false;
 
@@ -78,6 +105,9 @@ bool initAfe()
         return false;
 
     if (bq.GetNumCells() != NumCells)
+        return false;
+
+    if (!configureRegulators())
         return false;
 
     afe_ready = true;
@@ -179,7 +209,7 @@ void updateVoltages()
     debounce(any_uv, uv_count, VF_CELL_UV);
 
     s.faults = faults | latched_faults;
-    s.timestamp_ms = osKernelGetTickCount() * 1000u / osKernelGetTickFreq();
+    s.timestamp_ms = nowMs();
 
     publish(s);
 }

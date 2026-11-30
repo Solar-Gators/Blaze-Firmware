@@ -8,6 +8,25 @@
 
 #include <cstring>
 
+namespace
+{
+
+// CRC-8, polynomial 0x07, used by the BQ in I2C CRC mode
+uint8_t crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0;
+    for (size_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x07)
+                               : static_cast<uint8_t>(crc << 1);
+    }
+    return crc;
+}
+
+}  // namespace
+
 BQ76952::BQ76952() = default;
 
 HAL_StatusTypeDef BQ76952::Init(I2C_HandleTypeDef *hi2c, const uint8_t i2cAddress)
@@ -100,6 +119,27 @@ HAL_StatusTypeDef BQ76952::SetVcellMode(const uint16_t mask)
     }
 
     return HAL_OK;
+}
+
+HAL_StatusTypeDef BQ76952::WriteConfigU1(const uint16_t addr, const uint8_t value)
+{
+    HAL_StatusTypeDef status = ConfigUpdate(true);
+    if (status != HAL_OK)
+        return status;
+
+    const HAL_StatusTypeDef wr = SubcmdCmdWriteU1(addr, value);
+    const HAL_StatusTypeDef ex = ConfigUpdate(false);  // always try to leave CONFIG_UPDATE
+    if (wr != HAL_OK)
+        return wr;
+    if (ex != HAL_OK)
+        return ex;
+
+    uint8_t readback = 0;
+    status = SubcmdReadU1(addr, &readback);
+    if (status != HAL_OK)
+        return status;
+
+    return readback == value ? HAL_OK : HAL_ERROR;
 }
 
 HAL_StatusTypeDef BQ76952::ReadVoltages()
@@ -256,7 +296,7 @@ HAL_StatusTypeDef BQ76952::WriteBytes(const uint8_t reg_addr,
                                       const uint8_t *data,
                                       const size_t num_bytes) const
 {
-    uint8_t buf[5];
+    uint8_t buf[9];  // reg + up to 4 data bytes, each followed by a CRC
 
     if (num_bytes > 4)
     {
@@ -264,23 +304,76 @@ HAL_StatusTypeDef BQ76952::WriteBytes(const uint8_t reg_addr,
     }
 
     buf[0] = reg_addr;
-    memcpy(buf + 1, data, num_bytes);
 
-    return HAL_I2C_Master_Transmit(hi2c_, i2cAddressWrite, buf, num_bytes + 1, I2cTimeoutMs);
+    if (!use_crc_)
+    {
+        memcpy(buf + 1, data, num_bytes);
+        return HAL_I2C_Master_Transmit(hi2c_, i2cAddressWrite, buf, num_bytes + 1, I2cTimeoutMs);
+    }
+
+    // first CRC covers address + register + first byte, the rest cover just their own byte
+    size_t len = 1;
+    for (size_t i = 0; i < num_bytes; i++)
+    {
+        buf[len++] = data[i];
+        if (i == 0)
+        {
+            const uint8_t first[3] = {i2cAddressWrite, reg_addr, data[0]};
+            buf[len++] = crc8(first, 3);
+        }
+        else
+        {
+            buf[len++] = crc8(&data[i], 1);
+        }
+    }
+
+    return HAL_I2C_Master_Transmit(
+        hi2c_, i2cAddressWrite, buf, static_cast<uint16_t>(len), I2cTimeoutMs);
 }
 
-HAL_StatusTypeDef BQ76952::ReadBytes(const uint8_t reg_addr,
-                                     uint8_t *data,
-                                     const size_t num_bytes) const
+HAL_StatusTypeDef BQ76952::ReadBytes(uint8_t reg_addr, uint8_t *data, const size_t num_bytes) const
 {
-    // writes the register address then reads with a repeated start
-    return HAL_I2C_Mem_Read(hi2c_,
-                            i2cAddressWrite,
-                            reg_addr,
-                            I2C_MEMADD_SIZE_8BIT,
-                            data,
-                            static_cast<uint16_t>(num_bytes),
-                            I2cTimeoutMs);
+    static uint8_t buf[64];  // each data byte comes back followed by a CRC. not reentrant
+
+    // write the register address, stop, then read
+    HAL_StatusTypeDef status =
+        HAL_I2C_Master_Transmit(hi2c_, i2cAddressWrite, &reg_addr, 1, I2cTimeoutMs);
+    if (status != HAL_OK)
+        return status;
+
+    if (!use_crc_)
+        return HAL_I2C_Master_Receive(
+            hi2c_, i2cAddressWrite, data, static_cast<uint16_t>(num_bytes), I2cTimeoutMs);
+
+    if (num_bytes > sizeof(buf) / 2)
+        return HAL_ERROR;
+
+    status = HAL_I2C_Master_Receive(
+        hi2c_, i2cAddressWrite, buf, static_cast<uint16_t>(num_bytes * 2), I2cTimeoutMs);
+    if (status != HAL_OK)
+        return status;
+
+    // first CRC covers read address + first byte, the rest cover just their own byte
+    for (size_t i = 0; i < num_bytes; i++)
+    {
+        uint8_t expected;
+        if (i == 0)
+        {
+            const uint8_t first[2] = {i2cAddressRead, buf[0]};
+            expected = crc8(first, 2);
+        }
+        else
+        {
+            expected = crc8(&buf[i * 2], 1);
+        }
+
+        if (buf[i * 2 + 1] != expected)
+            return HAL_ERROR;  // corrupted or misaligned read
+
+        data[i] = buf[i * 2];
+    }
+
+    return HAL_OK;
 }
 
 HAL_StatusTypeDef BQ76952::DirectReadU2(const uint8_t reg_addr, uint16_t *value) const
@@ -331,19 +424,16 @@ HAL_StatusTypeDef BQ76952::SubcmdRead(const uint16_t subcmd,
 
     HAL_Delay(1);
 
-    // Wait until 0x3E/0x3F echo the subcommand (data is ready)
+    // wait until 0x3E/0x3F echo the subcommand. the BQ can NACK while it's still busy, so retry on errors too
     int num_tries = 0;
     while (true)
     {
         status = ReadBytes(BQ769X2_CMD_SUBCMD_LOWER, buf_data, 2);
-        if (status != HAL_OK)
-            return status;
-
-        if (buf_subcmd[0] == buf_data[0] && buf_subcmd[1] == buf_data[1])
+        if (status == HAL_OK && buf_subcmd[0] == buf_data[0] && buf_subcmd[1] == buf_data[1])
             break;
 
         if (++num_tries > 10)
-            return HAL_TIMEOUT;
+            return (status != HAL_OK) ? status : HAL_TIMEOUT;
 
         HAL_Delay(1);
     }

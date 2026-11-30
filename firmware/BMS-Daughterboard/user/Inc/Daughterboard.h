@@ -19,6 +19,9 @@ constexpr int16_t CellUvMv = 2490;
 
 constexpr int32_t StackMismatchMv = 300;
 
+// BQ regulators
+constexpr uint8_t Reg2Setting = 0xD0;  // REG2 = 3.3 V, enabled (upper nibble of REG12 Config)
+
 // Task timing / filtering
 constexpr uint32_t VoltagePeriodMs = 100;
 constexpr uint8_t FaultDebounceSamples = 3;  // 300 ms at 100 ms period

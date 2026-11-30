@@ -50,6 +50,10 @@ class BQ76952
     // has to be redone after every Reset()/Init()
     HAL_StatusTypeDef SetVcellMode(uint16_t mask);
 
+    // writes a 1 byte data memory setting in CONFIG_UPDATE mode and reads it back to check
+    // like SetVcellMode, has to be redone after every Reset()/Init()
+    HAL_StatusTypeDef WriteConfigU1(uint16_t addr, uint8_t value);
+
     // reads the used cell inputs plus stack/pack, raw values only (no filtering)
     HAL_StatusTypeDef ReadVoltages();
     HAL_StatusTypeDef ReadSafetyFaults();  // Safety STATUS A/B/C (tripped protections)
@@ -101,6 +105,7 @@ class BQ76952
     HAL_StatusTypeDef UpdateMode();
 
     I2C_HandleTypeDef *hi2c_{};
+    bool use_crc_ = true;  // the BQ on the daughterboard comes up in I2C CRC mode
 
     uint16_t vcell_mode_ = 0xFFFF;  // populated cell inputs; chip default = all 16
     uint8_t num_cells_ = MaxCells;
