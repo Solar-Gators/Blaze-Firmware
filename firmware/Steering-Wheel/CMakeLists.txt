@@ -48,16 +48,16 @@ file(GLOB_RECURSE CUBEMX_SOURCES CONFIGURE_DEPENDS
 # Preserve the selected Cortex-M33 NTZ port and heap_1 allocator.
 set(FILTERED_SOURCES "")
 
-foreach(source IN LISTS CUBEMX_SOURCES)
-    if(source MATCHES "FreeRTOS/Source/portable/")
-        if(source MATCHES "portable/GCC/ARM_CM33_NTZ/non_secure/"
+foreach (source IN LISTS CUBEMX_SOURCES)
+    if (source MATCHES "FreeRTOS/Source/portable/")
+        if (source MATCHES "portable/GCC/ARM_CM33_NTZ/non_secure/"
                 OR source MATCHES "portable/MemMang/heap_1\\.c$")
             list(APPEND FILTERED_SOURCES "${source}")
-        endif()
-    else()
+        endif ()
+    else ()
         list(APPEND FILTERED_SOURCES "${source}")
-    endif()
-endforeach()
+    endif ()
+endforeach ()
 
 set(CUBEMX_SOURCES ${FILTERED_SOURCES})
 
@@ -67,9 +67,11 @@ list(FILTER CUBEMX_SOURCES EXCLUDE REGEX ".*_template\\.c$")
 list(REMOVE_DUPLICATES CUBEMX_SOURCES)
 
 set(STARTUP_SRC
-        "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_stm32u5g9xx.s")
+        "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_stm32u5g9xx.s"
+        ../../resources/SolarGators_drivers/Inc/LTC3300_2.hpp
+        ../../resources/SolarGators_drivers/Src/LTC3300_2.cpp)
 
-if(NOT EXISTS "${STARTUP_SRC}")
+if (NOT EXISTS "${STARTUP_SRC}")
     file(GLOB STARTUP_CANDIDATES CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_*.s"
             "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/startup_*.S"
@@ -79,16 +81,16 @@ if(NOT EXISTS "${STARTUP_SRC}")
 
     list(LENGTH STARTUP_CANDIDATES STARTUP_COUNT)
 
-    if(NOT STARTUP_COUNT EQUAL 1)
+    if (NOT STARTUP_COUNT EQUAL 1)
         message(FATAL_ERROR "Expected one startup assembly file for ${PROJECT_NAME}")
-    endif()
+    endif ()
 
     list(GET STARTUP_CANDIDATES 0 STARTUP_SRC)
-endif()
+endif ()
 
-if(NOT CUBEMX_SOURCES)
+if (NOT CUBEMX_SOURCES)
     message(FATAL_ERROR "No application sources found for ${PROJECT_NAME}")
-endif()
+endif ()
 
 # Matching TouchGFX / NemaPVG libraries.
 set(ST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/ST")
@@ -105,11 +107,11 @@ set(NEMAGFX_LIB
         "${ST_ROOT}/touchgfx_components/gpu2d/NemaGFX_NemaPVG_m33_r01/lib/core/cortex_m33/gcc/libnemagfx-float-abi-hard.a"
 )
 
-foreach(library IN ITEMS TOUCHGFX_LIB TOUCHGFXNEMA_LIB NEMAGFX_LIB)
-    if(NOT EXISTS "${${library}}")
+foreach (library IN ITEMS TOUCHGFX_LIB TOUCHGFXNEMA_LIB NEMAGFX_LIB)
+    if (NOT EXISTS "${${library}}")
         message(FATAL_ERROR "Missing library: ${${library}}")
-    endif()
-endforeach()
+    endif ()
+endforeach ()
 
 add_executable(${PROJECT_NAME}.elf
         ${CUBEMX_SOURCES}
@@ -148,7 +150,7 @@ set(LINKER_SCRIPT
         "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/STM32U5G9xx_FLASH.ld"
 )
 
-if(NOT EXISTS "${LINKER_SCRIPT}")
+if (NOT EXISTS "${LINKER_SCRIPT}")
     file(GLOB LINKER_CANDIDATES CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/CubeMX/*FLASH*.ld"
             "${CMAKE_CURRENT_SOURCE_DIR}/*FLASH*.ld"
@@ -156,12 +158,12 @@ if(NOT EXISTS "${LINKER_SCRIPT}")
 
     list(LENGTH LINKER_CANDIDATES LINKER_COUNT)
 
-    if(NOT LINKER_COUNT EQUAL 1)
+    if (NOT LINKER_COUNT EQUAL 1)
         message(FATAL_ERROR "Expected one FLASH linker script for ${PROJECT_NAME}")
-    endif()
+    endif ()
 
     list(GET LINKER_CANDIDATES 0 LINKER_SCRIPT)
-endif()
+endif ()
 
 target_link_options(${PROJECT_NAME}.elf PRIVATE
         -mcpu=cortex-m33
