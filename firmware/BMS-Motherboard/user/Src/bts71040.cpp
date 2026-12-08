@@ -1,14 +1,13 @@
 /*
- * Contactors.cpp
+ * bts71040.cpp
  *
- *  Created on: Mar 26, 2026
- *      Author: ahmed
+ * Implementation of the Bts71040 driver. See bts71040.hpp for the SPI
+ * configuration, the pipelined-response protocol, and the checksum notes.
+ *
+ * Original author: Ahmed (last year's Central board). Carried into Blaze.
  */
 
-#ifndef SRC_BTS71040_CPP_
-#define SRC_BTS71040_CPP_
-
-#include <bts71040.hpp>
+#include "bts71040.hpp"
 
 static inline void spin_nops(uint16_t n)
 {
@@ -18,7 +17,7 @@ static inline void spin_nops(uint16_t n)
 
 Bts71040::Bts71040(SPI_HandleTypeDef* hspi, const Pins& pins) : hspi_(hspi), pins_(pins)
 {
-    // Ensure CS high
+    // Start with CS de-asserted (idle high) so the bus is in a known state.
     HAL_GPIO_WritePin(pins_.ncs_port, pins_.ncs_pin, GPIO_PIN_SET);
 }
 
@@ -33,6 +32,7 @@ inline void Bts71040::csLow()
     HAL_GPIO_WritePin(pins_.ncs_port, pins_.ncs_pin, GPIO_PIN_RESET);
     spin_nops(cs_setup_nops_);
 }
+
 inline void Bts71040::csHigh()
 {
     spin_nops(cs_hold_nops_);
@@ -43,10 +43,9 @@ inline void Bts71040::csHigh()
 
 void Bts71040::setChannel(uint8_t ch, bool on)
 {
+    // ch is 1-based (1..4) and maps to IN0..IN3.
     if (ch < 1 || ch > 4)
-    {
         return;
-    }
     HAL_GPIO_WritePin(
         pins_.in_port[ch - 1], pins_.in_pin[ch - 1], on ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
@@ -75,8 +74,8 @@ uint8_t Bts71040::readInputsMask() const
 
 HAL_StatusTypeDef Bts71040::transfer8(uint8_t tx, uint8_t& rx)
 {
-    // BTS71040 uses 8-bit SPI command/response frames; each transaction is one byte command in, one byte out.
-    // The returned byte corresponds to the previous command pipeline stage per datasheet SPI timing.
+    // One 8-bit frame: CS low, exchange a byte, CS high. The byte read back is
+    // the response to the PREVIOUS command (pipelined protocol, see header).
     csLow();
     HAL_StatusTypeDef st = HAL_SPI_TransmitReceive(hspi_, &tx, &rx, 1, 2);
     csHigh();
@@ -91,36 +90,34 @@ HAL_StatusTypeDef Bts71040::xfer8(uint8_t tx, uint8_t& rx)
 
 /* ---------------- High-level commands ---------------- */
 
-// OUT write: sends 1000dddd (we keep the 'x' bit at 0)
+// OUT write: opcode 1000 dddd, lower nibble selects channels ON.
 HAL_StatusTypeDef Bts71040::writeOUT(uint8_t out_mask4, uint8_t* prev_resp)
 {
     uint8_t rx = 0;
     HAL_StatusTypeDef st = transfer8(static_cast<uint8_t>(WR_OUT | (out_mask4 & 0x0F)), rx);
-    // Returned byte is the previous-frame response (pipelined protocol behavior).
+    // The byte returned is the previous frame's response (pipeline).
     if (st == HAL_OK && prev_resp)
         *prev_resp = rx;
     return st;
 }
 
-// OUT read: we must (1) send read command, (2) send dummy to fetch response
+// OUT read: send the read command, then a dummy byte to clock out the response.
 HAL_StatusTypeDef Bts71040::readOUT(uint8_t& out_mask4)
 {
     uint8_t rx = 0;
-    // Step 1: issue read command (received byte still belongs to prior frame, ignore).
+    // Step 1: issue read command (byte returned belongs to the prior frame).
     HAL_StatusTypeDef st = transfer8(RD_OUT, rx);
     if (st != HAL_OK)
         return st;
-    // Step 2: clock a dummy byte to retrieve RD_OUT response.
+    // Step 2: dummy frame clocks out the RD_OUT response.
     st = transfer8(0x00, rx);
     if (st != HAL_OK)
         return st;
-    // Response format per BTS71040 datasheet configuration-response table (Table 32):
-    // lower nibble carries OUT[3:0].
+    // Response (datasheet Table 32): lower nibble carries OUT[3:0].
     out_mask4 = (rx & 0x0F);
     return HAL_OK;
 }
 
-// STDDIAG: send read cmd then dummy to get it; parse bits
 HAL_StatusTypeDef Bts71040::readSTDDIAG(StdDiag& d)
 {
     uint8_t r = 0;
@@ -131,8 +128,7 @@ HAL_StatusTypeDef Bts71040::readSTDDIAG(StdDiag& d)
     if (st != HAL_OK)
         return st;
 
-    // STDDIAG frame layout (diagnostic response format): only lower 6 bits are payload.
-    // Fields are decoded as TER/CSV/LHI/SLP/SBM/VSMON per datasheet diagnostic bit definitions.
+    // STDDIAG payload is the lower 6 bits: TER/CSV/LHI/SLP/SBM/VSMON.
     uint8_t payload = r & 0x3F;
     d.raw = payload;
     d.TER = (payload >> 5) & 0x1;
@@ -153,7 +149,7 @@ HAL_StatusTypeDef Bts71040::readWRNDIAG(WrnDiag& d)
     st = transfer8(0x00, r);
     if (st != HAL_OK)
         return st;
-    // WRNDIAG payload: one warning bit per channel in lower nibble.
+    // WRNDIAG payload: one warning bit per channel in the lower nibble.
     uint8_t payload = r & 0x0F;
     d.raw = payload;
     for (int i = 0; i < 4; ++i)
@@ -170,7 +166,7 @@ HAL_StatusTypeDef Bts71040::readERRDIAG(ErrDiag& d)
     st = transfer8(0x00, r);
     if (st != HAL_OK)
         return st;
-    // ERRDIAG payload: one error bit per channel in lower nibble.
+    // ERRDIAG payload: one error bit per channel in the lower nibble.
     uint8_t payload = r & 0x0F;
     d.raw = payload;
     for (int i = 0; i < 4; ++i)
@@ -204,13 +200,19 @@ HAL_StatusTypeDef Bts71040::writeDCR(uint8_t dcr_low4, uint8_t* prev_resp)
 
 HAL_StatusTypeDef Bts71040::setSWR(bool swr, uint8_t* prev_resp)
 {
-    // DCR low nibble packs SWR + MUX bits. Read-modify-write is used here to preserve current MUX
-    // while toggling only SWR (bank select between PCS/ICS and OCR/KRC paths).
-    uint8_t cur_resp = 0;
-    // Read DCR response through command+dummy sequence.
-    (void) transfer8(RD_DCR, cur_resp);
-    (void) transfer8(0x00, cur_resp);
-    uint8_t low4 = cur_resp & 0x0F;  // DCR.SWR (bit3) and DCR.MUX (2:0)
+    // DCR's low nibble holds SWR (bit 3) + MUX (bits 2:0). Read-modify-write so
+    // we flip only SWR and keep the current MUX selection.
+    uint8_t cur = 0;
+    // Read DCR via the command + dummy sequence. Check both transfers: on a bus
+    // error we must not write back a bank bit computed from a garbage read.
+    HAL_StatusTypeDef st = transfer8(RD_DCR, cur);
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, cur);
+    if (st != HAL_OK)
+        return st;
+
+    uint8_t low4 = cur & 0x0F;
     if (swr)
         low4 |= DCR_SWR_MASK;
     else
@@ -231,7 +233,7 @@ HAL_StatusTypeDef Bts71040::writePCS(uint8_t pcs_low4, bool setSWRBefore)
 {
     if (setSWRBefore)
     {
-        // PCS register is in SWR=1 bank.
+        // PCS lives in the SWR = 1 register bank.
         HAL_StatusTypeDef st = setSWR(true, nullptr);
         if (st != HAL_OK)
             return st;
@@ -244,7 +246,7 @@ HAL_StatusTypeDef Bts71040::writeOCR(uint8_t ocr_low4, bool setSWRBefore)
 {
     if (setSWRBefore)
     {
-        // OCR register is in SWR=0 bank.
+        // OCR lives in the SWR = 0 register bank.
         HAL_StatusTypeDef st = setSWR(false, nullptr);
         if (st != HAL_OK)
             return st;
@@ -257,7 +259,7 @@ HAL_StatusTypeDef Bts71040::writeKRC(uint8_t krc_low4, bool setSWRBefore)
 {
     if (setSWRBefore)
     {
-        // KRC register is in SWR=0 bank.
+        // KRC lives in the SWR = 0 register bank.
         HAL_StatusTypeDef st = setSWR(false, nullptr);
         if (st != HAL_OK)
             return st;
@@ -270,7 +272,7 @@ HAL_StatusTypeDef Bts71040::writeRCD(uint8_t rcd_low4, bool setSWRBefore)
 {
     if (setSWRBefore)
     {
-        // RCD register is in SWR=1 bank.
+        // RCD lives in the SWR = 1 register bank.
         HAL_StatusTypeDef st = setSWR(true, nullptr);
         if (st != HAL_OK)
             return st;
@@ -283,7 +285,8 @@ HAL_StatusTypeDef Bts71040::writeICS(uint8_t csr_low4, bool setSWRBefore)
 {
     if (setSWRBefore)
     {
-        HAL_StatusTypeDef st = setSWR(true, nullptr);  // ICS requires SWR=1 bank
+        // ICS lives in the SWR = 1 register bank.
+        HAL_StatusTypeDef st = setSWR(true, nullptr);
         if (st != HAL_OK)
             return st;
     }
@@ -292,10 +295,13 @@ HAL_StatusTypeDef Bts71040::writeICS(uint8_t csr_low4, bool setSWRBefore)
 }
 
 /* ---------------- Checksum calculation helper ----------------
-   Parity over columns:
-   Columns OCR,RCD,KRC,SRC,HWCR/PCS -> parity (even/odd/even/odd) -> CSR[3:0].
-   Pass in the 4-bit fields you programmed (e.g., OCTn range, RCDn latch/auto, etc.).
-*/
+ * Column-parity checksum over the configuration registers, per the datasheet
+ * checksum definition (Table 34/35). Rows = {OCR, RCD, KRC, SRC, HWCR/PCS};
+ * columns = bit3..bit0; parity alternates even/odd/even/odd -> CSR[3:0].
+ *
+ * IMPORTANT: this must reproduce the datasheet's algorithm exactly. Validate on
+ * hardware by reading STDDIAG.CSV after writeICS() (0 = pass).
+ */
 uint8_t Bts71040::computeChecksum4(uint8_t OCR,
                                    uint8_t RCD,
                                    uint8_t KRC,
@@ -303,24 +309,14 @@ uint8_t Bts71040::computeChecksum4(uint8_t OCR,
                                    bool COL,
                                    uint8_t PCC)
 {
-    // Build the 5x4 matrix described by BTS71040 checksum definition:
-    // rows = {OCR, RCD, KRC, SRC, HWCR/PCS}, columns = bit3..bit0.
     auto parity_even = [](uint8_t col) -> uint8_t
     {
-        // even parity: result 0 if #ones even, 1 if odd
-        uint8_t ones = __builtin_popcount(col & 0x1F);  // we’ll pass 5 rows packed in LSBs
+        // 1 if the number of set bits is odd, else 0 (even parity bit).
+        uint8_t ones = __builtin_popcount(col & 0x1F);
         return (ones & 1u) ? 1u : 0u;
     };
-    auto parity_odd = [](uint8_t col) -> uint8_t
-    {
-        // odd parity: inverse of even parity
-        uint8_t ones = __builtin_popcount(col & 0x1F);
-        return (ones & 1u) ? 0u : 1u;
-    };
-
-    // Compose each column from rows: OCR, RCD, KRC, SRC, HWCR/PCS
-    // For HWCR/PCS we use: bit2=COL, bits3:2 = PCC1:PCC0; pack into same 4-bit per-column scheme.
-    // Extract column k = bits[k] of each 4-bit word; pack as row-bits in positions 0..4
+    auto parity_odd = [&parity_even](uint8_t col) -> uint8_t { return parity_even(col) ? 0u : 1u; };
+    // Build one column (bit index `bit`) by stacking the five rows into bits 0..4.
     auto make_col = [&](int bit) -> uint8_t
     {
         uint8_t c = 0;
@@ -329,12 +325,7 @@ uint8_t Bts71040::computeChecksum4(uint8_t OCR,
         c |= ((KRC >> bit) & 1u) << 2;
         c |= ((SRC >> bit) & 1u) << 3;
 
-        // HWCR/PCS row: columns mapping per datasheet is (0, COL, PCC1, PCC0) across the four columns.
-        // We map bit index -> which HWCR/PCS data enters that column:
-        // bit3 column gets value: 0
-        // bit2 column gets value: COL
-        // bit1 column gets value: PCC1
-        // bit0 column gets value: PCC0
+        // HWCR/PCS row maps (0, COL, PCC1, PCC0) across columns bit3..bit0.
         uint8_t hwpcs_row = 0;
         switch (bit)
         {
@@ -355,21 +346,13 @@ uint8_t Bts71040::computeChecksum4(uint8_t OCR,
                 break;
         }
         c |= (hwpcs_row & 1u) << 4;
-        return c;  // 5 rows packed in bits 0..4
+        return c;
     };
 
-    uint8_t col3 = make_col(3);
-    uint8_t col2 = make_col(2);
-    uint8_t col1 = make_col(1);
-    uint8_t col0 = make_col(0);
-
-    // Parity rule: col3 even, col2 odd, col1 even, col0 odd -> CSR3..CSR0
-    uint8_t CSR3 = parity_even(col3);
-    uint8_t CSR2 = parity_odd(col2);
-    uint8_t CSR1 = parity_even(col1);
-    uint8_t CSR0 = parity_odd(col0);
+    uint8_t CSR3 = parity_even(make_col(3));
+    uint8_t CSR2 = parity_odd(make_col(2));
+    uint8_t CSR1 = parity_even(make_col(1));
+    uint8_t CSR0 = parity_odd(make_col(0));
 
     return static_cast<uint8_t>((CSR3 << 3) | (CSR2 << 2) | (CSR1 << 1) | (CSR0 << 0));
 }
-
-#endif /* SRC_Contactors_CPP_ */
