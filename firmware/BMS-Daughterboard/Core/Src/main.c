@@ -26,7 +26,6 @@
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
-typedef StaticTask_t osStaticThreadDef_t;
 /* USER CODE BEGIN PTD */
 
 /* USER CODE END PTD */
@@ -52,26 +51,30 @@ SPI_HandleTypeDef hspi3;
 
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
-uint32_t defaultTaskBuffer[ 128 ];
-osStaticThreadDef_t defaultTaskControlBlock;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .cb_mem = &defaultTaskControlBlock,
-  .cb_size = sizeof(defaultTaskControlBlock),
-  .stack_mem = &defaultTaskBuffer[0],
-  .stack_size = sizeof(defaultTaskBuffer),
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
-/* Definitions for CellCheck */
-osThreadId_t CellCheckHandle;
-uint32_t CellCheckBuffer[ 128 ];
-osStaticThreadDef_t CellCheckControlBlock;
-const osThreadAttr_t CellCheck_attributes = {
-  .name = "CellCheck",
-  .cb_mem = &CellCheckControlBlock,
-  .cb_size = sizeof(CellCheckControlBlock),
-  .stack_mem = &CellCheckBuffer[0],
-  .stack_size = sizeof(CellCheckBuffer),
+/* Definitions for CheckVoltages */
+osThreadId_t CheckVoltagesHandle;
+const osThreadAttr_t CheckVoltages_attributes = {
+  .name = "CheckVoltages",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityHigh3,
+};
+/* Definitions for CheckTemps */
+osThreadId_t CheckTempsHandle;
+const osThreadAttr_t CheckTemps_attributes = {
+  .name = "CheckTemps",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityHigh2,
+};
+/* Definitions for CANMessages */
+osThreadId_t CANMessagesHandle;
+const osThreadAttr_t CANMessages_attributes = {
+  .name = "CANMessages",
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityHigh,
 };
 /* USER CODE BEGIN PV */
@@ -86,7 +89,9 @@ static void MX_CAN1_Init(void);
 static void MX_I2C2_Init(void);
 static void MX_SPI3_Init(void);
 void StartDefaultTask(void *argument);
-void StartCellCheck(void *argument);
+void CheckVoltagesCheck(void *argument);
+void CheckTemp(void *argument);
+void CANMessage(void *argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -138,34 +143,40 @@ int main(void)
   osKernelInitialize();
 
   /* USER CODE BEGIN RTOS_MUTEX */
-  /* add mutexes, ... */
+    /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
+    /* add semaphores, ... */
   /* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
-  /* start timers, add new ones, ... */
+    /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
+    /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
   /* creation of defaultTask */
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
-  /* creation of CellCheck */
-  CellCheckHandle = osThreadNew(StartCellCheck, NULL, &CellCheck_attributes);
+  /* creation of CheckVoltages */
+  CheckVoltagesHandle = osThreadNew(CheckVoltagesCheck, NULL, &CheckVoltages_attributes);
+
+  /* creation of CheckTemps */
+  CheckTempsHandle = osThreadNew(CheckTemp, NULL, &CheckTemps_attributes);
+
+  /* creation of CANMessages */
+  CANMessagesHandle = osThreadNew(CANMessage, NULL, &CANMessages_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+    /* add threads, ... */
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
-  /* add events, ... */
+    /* add events, ... */
   /* USER CODE END RTOS_EVENTS */
 
   /* Start scheduler */
@@ -175,12 +186,12 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  while (1)
-  {
+    while (1)
+    {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-  }
+    }
   /* USER CODE END 3 */
 }
 
@@ -200,16 +211,10 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 
-  /** Configure LSE Drive Capability
-  */
-  HAL_PWR_EnableBkUpAccess();
-  __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);
-
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSE|RCC_OSCILLATORTYPE_MSI;
-  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_MSI;
   RCC_OscInitStruct.MSIState = RCC_MSI_ON;
   RCC_OscInitStruct.MSICalibrationValue = 0;
   RCC_OscInitStruct.MSIClockRange = RCC_MSIRANGE_6;
@@ -232,10 +237,6 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-
-  /** Enable MSI Auto calibration
-  */
-  HAL_RCCEx_EnableMSIPLLMode();
 }
 
 /**
@@ -400,17 +401,17 @@ static void MX_SPI3_Init(void)
   hspi3.Instance = SPI3;
   hspi3.Init.Mode = SPI_MODE_MASTER;
   hspi3.Init.Direction = SPI_DIRECTION_2LINES;
-  hspi3.Init.DataSize = SPI_DATASIZE_4BIT;
-  hspi3.Init.CLKPolarity = SPI_POLARITY_LOW;
-  hspi3.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi3.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi3.Init.CLKPolarity = SPI_POLARITY_HIGH;
+  hspi3.Init.CLKPhase = SPI_PHASE_2EDGE;
   hspi3.Init.NSS = SPI_NSS_SOFT;
-  hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
   hspi3.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi3.Init.TIMode = SPI_TIMODE_DISABLE;
   hspi3.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
   hspi3.Init.CRCPolynomial = 7;
   hspi3.Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
-  hspi3.Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
+  hspi3.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
   if (HAL_SPI_Init(&hspi3) != HAL_OK)
   {
     Error_Handler();
@@ -438,10 +439,13 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, FAULT_Pin|ERROR_Pin|OK_Pin|CS1_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, FAULT_Pin|ERROR_Pin|OK_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(CS2_GPIO_Port, CS2_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(CS2_GPIO_Port, CS2_Pin, GPIO_PIN_SET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(CS1_GPIO_Port, CS1_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : ALERT_Pin ADDR0_Pin ADDR1_Pin */
   GPIO_InitStruct.Pin = ALERT_Pin|ADDR0_Pin|ADDR1_Pin;
@@ -481,30 +485,50 @@ static void MX_GPIO_Init(void)
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
+    userStartDefaultTask(argument);  // never returns
   /* USER CODE END 5 */
 }
 
-/* USER CODE BEGIN Header_StartCellCheck */
+/* USER CODE BEGIN Header_CheckVoltagesCheck */
 /**
-* @brief Function implementing the CellCheck thread.
+* @brief Function implementing the CheckVoltages thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartCellCheck */
-void StartCellCheck(void *argument)
+/* USER CODE END Header_CheckVoltagesCheck */
+void CheckVoltagesCheck(void *argument)
 {
-  /* USER CODE BEGIN StartCellCheck */
-  /* Infinite loop */
-  for(;;)
-  {
-    userStartCellCheck(argument);
-  }
-  /* USER CODE END StartCellCheck */
+  /* USER CODE BEGIN CheckVoltagesCheck */
+    userStartVoltagesCheck(argument);  // never returns
+  /* USER CODE END CheckVoltagesCheck */
+}
+
+/* USER CODE BEGIN Header_CheckTemp */
+/**
+* @brief Function implementing the CheckTemps thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_CheckTemp */
+void CheckTemp(void *argument)
+{
+  /* USER CODE BEGIN CheckTemp */
+    userStartTempsCheck(argument);  // never returns
+  /* USER CODE END CheckTemp */
+}
+
+/* USER CODE BEGIN Header_CANMessage */
+/**
+* @brief Function implementing the CANMessages thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_CANMessage */
+void CANMessage(void *argument)
+{
+  /* USER CODE BEGIN CANMessage */
+    userStartCANMessages(argument);  // never returns
+  /* USER CODE END CANMessage */
 }
 
 /**
@@ -514,11 +538,11 @@ void StartCellCheck(void *argument)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+    /* User can add his own implementation to report the HAL error return state */
+    __disable_irq();
+    while (1)
+    {
+    }
   /* USER CODE END Error_Handler_Debug */
 }
 
@@ -533,7 +557,7 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
+    /* User can add his own implementation to report the file name and line number,
      ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
   /* USER CODE END 6 */
 }
