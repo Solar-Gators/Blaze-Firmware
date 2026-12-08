@@ -1,6 +1,13 @@
 //
 // Created by r3car on 10/25/2026.
 //
+// Standalone hardware test (no BmsManager):
+//   1. ADS1115 current sense (AIN0 low-range, AIN1 high-range) on I2C3
+//   2. Contactor switching via IN0/IN1 + BTS71040 OUT register on SPI1
+//   3. Daughterboard CAN RX on FDCAN3, decoded by DaughterboardManager
+//
+// Watch `g_test` in the debugger (Live Watch) to see results.
+//
 
 #include "user_threads.h"
 
@@ -10,14 +17,46 @@
 #include "BTS71040.h"
 #include "CanBus.h"
 #include "DaughterboardManager.h"
-#include "BmsManager.h"
-#include "INA226.h"
 #include "main.h"
 
 extern FDCAN_HandleTypeDef hfdcan3;
 extern I2C_HandleTypeDef hi2c3;
 extern SPI_HandleTypeDef hspi1;
-extern TIM_HandleTypeDef htim8;
+
+// ========== Test configuration ==========
+
+/** true: contactors close on the boot timer alone (no daughterboard needed).
+ *  false: contactors close only while daughterboard CAN data is fresh. */
+static constexpr bool kContactorsIgnoreCan = false;
+static constexpr uint32_t kContactorBootDelayMs = 1000;
+static constexpr uint32_t kContactorStaggerDelayMs = 500;
+static constexpr uint32_t kAdcReadPeriodMs = 100;
+static constexpr uint32_t kLoopPeriodMs = 10;
+static constexpr uint8_t kBtsOutBothMask = 0x03u;  /* OUT0 + OUT1 */
+
+// ========== Debugger-visible status ==========
+
+struct TestStatus {
+    float ain0_V;
+    float ain1_V;
+    float current_low_A;
+    float current_high_A;
+    bool adc_ok;
+    uint32_t adc_err_count;
+
+    uint32_t can_rx_count;
+    uint32_t can_rx_dropped;
+    bool daughter_online;
+    uint16_t high_cell_mV;
+    uint16_t low_cell_mV;
+    float high_temp_C;
+    uint16_t pack_voltage_cV;
+
+    uint8_t contactor_mask;  /* bit0 = IN0, bit1 = IN1 */
+};
+volatile TestStatus g_test{};
+
+// ========== Hardware objects ==========
 
 static Bts71040::Pins makeBts71040Pins() {
     Bts71040::Pins pins{};
@@ -38,26 +77,27 @@ static CanBus daughter_can(hfdcan3);
 static DaughterboardManager daughterboards;
 
 static ADS1115 adc(&hi2c3, ADS1115::Addr7::GND, ADS1115::Pga::FS_4_096V, ADS1115::DataRate::SPS_128);
-static INA226 ina_aux(&hi2c3, 0x48);
-static INA226 ina_fan(&hi2c3, 0x00);
 static Bts71040 bts71040(&hspi1, makeBts71040Pins());
 
-static BmsManager bms_manager(&daughterboards, &adc, &ina_aux, &ina_fan);
-
 static Bts71040* s_bts71040 = nullptr;
-static osMutexId_t s_spi1_mutex{nullptr};
+static osMutexId_t s_spi1_mutex{nullptr};  /* unused in single-task test; helpers are null-safe */
 
-static constexpr uint8_t kBtsOutBothMask = 0x03u;  /* OUT0 + OUT1 */
+// ========== Current conversion (copied from BmsManager calibration) ==========
 
-/** Vehicle integration without daughter boards: actuators + CAN only. */
-static constexpr bool kVehicleIntegrationTest = true;
-static constexpr bool kManualContactorStagger = true;
-static constexpr uint32_t kContactorBootDelayMs = 1000;
-static constexpr uint32_t kContactorStaggerDelayMs = 500;
-static constexpr uint8_t kIntegrationTestFanDutyPercent = 50;
+static float currentLow(float x) {
+    return (((((3.96652f * x
+                - 28.7536f) * x
+                + 78.1917f) * x
+                - 98.0655f) * x
+                + 92.6744f) * x
+                - 72.9240f);
+}
 
-static osMutexId_t s_daughterboard_mutex{nullptr};
-static osMutexId_t s_bms_mutex{nullptr};
+static float currentHigh(float x) {
+    return 150.63f * x - 250.41f;
+}
+
+// ========== Contactors ==========
 
 static void lockSpi1() {
     if (s_spi1_mutex != nullptr) {
@@ -123,112 +163,134 @@ static void driveContactorMask(uint8_t out_mask) {
     bts71040SyncContactors(out_mask);
 }
 
+static uint32_t s_stagger_start_ms = 0;
+static uint32_t s_stage1_start_ms = 0;
+static uint8_t s_stage = 0;
+static bool s_stagger_running = false;
+
+static void resetContactorStagger() {
+    s_stagger_running = false;
+    s_stage = 0;
+}
+
 /**
- * Contactor bring-up: 1 s all open → IN0 → 500 ms → both closed.
+ * Contactor bring-up: 1 s all open -> IN0 -> 500 ms -> both closed.
  * Returns whether both contactors are closed.
  */
 static bool maintainContactorStagger(uint32_t now_ms) {
-    static uint32_t boot_start_ms = 0;
-    static uint32_t stage1_start_ms = 0;
-    static uint8_t stage = 0;
+    if (!s_stagger_running) {
+        s_stagger_running = true;
+        s_stagger_start_ms = now_ms;
+        s_stage = 0;
+    }
 
-    if (stage >= 2) {
+    if (s_stage >= 2) {
         driveContactorMask(kBtsOutBothMask);
         return true;
     }
 
-    if (boot_start_ms == 0) {
-        boot_start_ms = now_ms;
-    }
-
-    if (stage == 0) {
+    if (s_stage == 0) {
         driveContactorMask(0x00u);
-        if ((now_ms - boot_start_ms) >= kContactorBootDelayMs) {
-            stage = 1;
-            stage1_start_ms = now_ms;
+        if ((now_ms - s_stagger_start_ms) >= kContactorBootDelayMs) {
+            s_stage = 1;
+            s_stage1_start_ms = now_ms;
             driveContactorMask(0x01u);
         }
         return false;
     }
 
     driveContactorMask(0x01u);
-    if ((now_ms - stage1_start_ms) >= kContactorStaggerDelayMs) {
-        stage = 2;
+    if ((now_ms - s_stage1_start_ms) >= kContactorStaggerDelayMs) {
+        s_stage = 2;
         driveContactorMask(kBtsOutBothMask);
         return true;
     }
     return false;
 }
 
-void UserInitRtosSync(void) {
-    s_daughterboard_mutex = osMutexNew(nullptr);
-    s_bms_mutex = osMutexNew(nullptr);
-    s_spi1_mutex = osMutexNew(nullptr);
-    bms_manager.setDaughterboardAccessMutex(s_daughterboard_mutex);
-}
+// ========== Setup ==========
 
-void setup() {
+static void setup() {
     (void)daughter_can.configureFilterAcceptAll();
     (void)daughter_can.start();
 
     daughterboards.registerDaughter(0x100, 0);
-    //fleet.registerDaughter(0x101, 1);
 
     (void)adc.init();
 
+    HAL_GPIO_WritePin(NCS_GPIO_Port, NCS_Pin, GPIO_PIN_SET);
     s_bts71040 = &bts71040;
     bts71040HwInit();
-
-    if (!kManualContactorStagger) {
-        bms_manager.setContactorGpio(IN0_GPIO_Port, IN0_Pin);
-        bms_manager.setSecondContactorGpio(IN1_GPIO_Port, IN1_Pin);
-    }
-
-    BmsManager::Config cfg;
-    cfg.cell_overvoltage_mV = 4150;
-    cfg.cell_undervoltage_mV = 2550;
-    cfg.overtemp_C = 57.0f;
-    cfg.discharge_overcurrent_A = 58.0f;
-    cfg.charge_overcurrent_A = 24.0f;
-    cfg.current_shunt_resistance_ohm = 0.001f;
-    cfg.current_gain = 50.0f;  /* 50 mV/A at ADS1115 AIN0 → 20 A/V */
-    cfg.current_offset_V = 1.68f;
-    cfg.aux_current_offset_A = 0.007f;
-    cfg.data_stale_timeout_ms = MotherboardConfig::DAUGHTER_STALE_TIMEOUT_MS;
-    cfg.ads1115_read_period_ms = MotherboardConfig::ADS1115_READ_PERIOD_MS;
-    cfg.ina226_read_period_ms = MotherboardConfig::INA226_READ_PERIOD_MS;
-    bms_manager.setConfig(cfg);
-
-    // Debug mode (WARNING: disables safety — testing only). Call after setConfig.
-    // setDebugMode(true, true, true): force contactors + disable sensor faults.
-    bms_manager.setDebugMode(false, false, false);
-
-    bms_manager.init();
-
-    HAL_GPIO_WritePin(NCS_GPIO_Port, NCS_Pin, GPIO_PIN_SET);
 }
 
+// ========== Tasks ==========
+
+/** Heartbeat only (512 B stack). */
 void userDefaultTask(void* argument)
 {
+    (void)argument;
     for (;;) {
-        CanBus::Frame rx{};
-        (void)osMutexAcquire(s_daughterboard_mutex, osWaitForever);
-        while (daughter_can.read(rx)) {
-
-            daughterboards.handleMessage(rx, osKernelGetTickCount());
-            HAL_GPIO_TogglePin(ERROR_GPIO_Port, ERROR_Pin);
-        }
-        (void)osMutexRelease(s_daughterboard_mutex);
-        osDelay(2);
+        HAL_GPIO_TogglePin(OK_GPIO_Port, OK_Pin);
+        osDelay(500);
     }
 }
 
+/** All hardware test work runs here (4 KB stack). */
 void userLoggingTask(void* argument)
 {
-    (void) argument;
+    (void)argument;
 
-    for (;;)
-    {
-        osDelay(1);
+    setup();
+
+    uint32_t last_adc_ms = 0;
+
+    for (;;) {
+        const uint32_t now = osKernelGetTickCount();
+
+        // ---- CAN RX from daughterboard ----
+        CanBus::Frame rx{};
+        while (daughter_can.read(rx)) {
+            daughterboards.handleMessage(rx, now);
+            g_test.can_rx_count = g_test.can_rx_count + 1;
+            HAL_GPIO_TogglePin(ERROR_GPIO_Port, ERROR_Pin);
+        }
+        g_test.can_rx_dropped = static_cast<uint32_t>(daughter_can.rx_dropped());
+
+        daughterboards.processModules();
+        const DaughterboardSummaryData& s = daughterboards.summary();
+        g_test.daughter_online = daughterboards.has_data(now);
+        g_test.high_cell_mV = s.highest_cell_mV;
+        g_test.low_cell_mV = s.lowest_cell_mV;
+        g_test.high_temp_C = s.highest_temp_C;
+        g_test.pack_voltage_cV = s.total_voltage_cV;
+
+        // ---- ADS1115 current sense ----
+        if ((now - last_adc_ms) >= kAdcReadPeriodMs) {
+            float v0 = 0.0f;
+            float v1 = 0.0f;
+            const bool ok = (adc.readSingleEnded(0, v0) == HAL_OK) &&
+                            (adc.readSingleEnded(1, v1) == HAL_OK);
+            g_test.adc_ok = ok;
+            if (ok) {
+                g_test.ain0_V = v0;
+                g_test.ain1_V = v1;
+                g_test.current_low_A = currentLow(v0);
+                g_test.current_high_A = currentHigh(v1);
+            } else {
+                g_test.adc_err_count = g_test.adc_err_count + 1;
+            }
+            last_adc_ms = now;
+        }
+
+        // ---- Contactors ----
+        if (kContactorsIgnoreCan || g_test.daughter_online) {
+            (void)maintainContactorStagger(now);
+        } else {
+            resetContactorStagger();
+            driveContactorMask(0x00u);
+        }
+        g_test.contactor_mask = readContactorOutMask();
+
+        osDelay(kLoopPeriodMs);
     }
 }

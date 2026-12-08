@@ -174,5 +174,11 @@ void TIM6_DAC_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+extern FDCAN_HandleTypeDef hfdcan3;
 
+/** FDCAN3 interrupt line 0 (RX FIFO0 new message -> CanBus ring buffer). */
+void FDCAN3_IT0_IRQHandler(void)
+{
+  HAL_FDCAN_IRQHandler(&hfdcan3);
+}
 /* USER CODE END 1 */
