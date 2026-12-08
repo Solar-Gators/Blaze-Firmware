@@ -80,8 +80,8 @@ class Bts71040
 
     // --- Channel control via the INx GPIOs -------------------------------
     void setChannel(uint8_t ch, bool on);  // ch = 1..4 -> IN0..IN3
-    void writeInputsMask(uint8_t mask4);    // bit0..bit3 -> IN0..IN3
-    uint8_t readInputsMask() const;         // read back the GPIO output state
+    void writeInputsMask(uint8_t mask4);   // bit0..bit3 -> IN0..IN3
+    uint8_t readInputsMask() const;        // read back the GPIO output state
 
     // --- Raw 8-bit SPI transfer ------------------------------------------
     // Returns the byte clocked out during this frame (the response to the
