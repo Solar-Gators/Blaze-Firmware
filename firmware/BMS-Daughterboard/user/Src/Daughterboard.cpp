@@ -564,6 +564,4 @@ BalanceState getBalanceState()
     return out;
 }
 
-void sendStatusMessage() {}
-
 }  // namespace bmsdaughter

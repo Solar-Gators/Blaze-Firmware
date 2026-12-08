@@ -5,11 +5,24 @@
 #ifndef BLAZEFIRMWARE_ADS1115_H
 #define BLAZEFIRMWARE_ADS1115_H
 
-extern "C" {
-#include "stm32g4xx_hal.h"
-}
-
 #include <cstdint>
+
+// each board only has its own family's HAL on the include path, so use whichever one exists
+#if __has_include("stm32g4xx_hal.h")
+#include "stm32g4xx_hal.h"
+#elif __has_include("stm32l4xx_hal.h")
+#include "stm32l4xx_hal.h"
+#elif __has_include("stm32u5xx_hal.h")
+#include "stm32u5xx_hal.h"
+#endif
+
+#if defined(HAL_I2C_MODULE_ENABLED)
+#define ADS1115_AVAILABLE 1
+#else
+#define ADS1115_AVAILABLE 0
+#endif
+
+#if ADS1115_AVAILABLE
 
 class ADS1115 {
 public:
@@ -71,5 +84,7 @@ private:
     float fullScaleFromPga(Pga pga) const;
     uint16_t buildConfigWord(uint8_t mux_bits) const;
 };
+
+#endif  // ADS1115_AVAILABLE
 
 #endif  //BLAZEFIRMWARE_ADS1115_H

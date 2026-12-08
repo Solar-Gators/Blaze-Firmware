@@ -1,4 +1,4 @@
-#include "motherboard_can.h"
+#include "BmsCanFrames.h"
 
 #include <cstring>
 
@@ -12,7 +12,8 @@ Frame encodeHighTemp(float highTemp, uint8_t highIndex) {
     return f;
 }
 
-Frame encodeVoltageExtremes(uint16_t highV, uint16_t lowV, uint8_t lowIdx, uint8_t highIdx) {
+Frame encodeVoltageExtremes(uint16_t highV, uint16_t lowV, uint8_t lowIdx, uint8_t highIdx,
+                            uint8_t faults) {
     Frame f{};
     f.data[0] = VOLTAGE_EXTREMES;
     f.data[1] = highV & 0xFF;
@@ -21,6 +22,7 @@ Frame encodeVoltageExtremes(uint16_t highV, uint16_t lowV, uint8_t lowIdx, uint8
     f.data[4] = lowV >> 8;
     f.data[5] = lowIdx;
     f.data[6] = highIdx;
+    f.data[7] = faults;
     return f;
 }
 

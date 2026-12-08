@@ -11,6 +11,8 @@
 
 #include "BTS71040.h"
 
+#if BTS71040_AVAILABLE
+
 static inline void spin_nops(uint16_t n) { for (uint16_t i=0;i<n;++i) __NOP(); }
 
 Bts71040::Bts71040(SPI_HandleTypeDef* hspi, const Pins& pins)
@@ -300,6 +302,8 @@ uint8_t Bts71040::computeChecksum4(
 }
 
 
+
+#endif  // BTS71040_AVAILABLE
 
 #endif /* SRC_Contactors_CPP_ */
 

@@ -1,5 +1,7 @@
 #include "INA226.h"
 
+#if INA226_AVAILABLE
+
 #include <cmath>
 
 INA226::INA226(I2C_HandleTypeDef* hi2c, uint8_t addr_7bit)
@@ -141,3 +143,5 @@ HAL_StatusTypeDef INA226::readMeasurement(Measurement& m) {
     st = readPower(m.power_W);
     return st;
 }
+
+#endif  // INA226_AVAILABLE

@@ -132,7 +132,7 @@ void setBalanceTargets(uint16_t charge_mask, uint16_t discharge_mask);
 void sendBalancingCommand();  // called every BalancePeriodMs from the default task
 BalanceState getBalanceState();
 
-void sendStatusMessage();
+void sendStatusMessage();  // implemented in daughterboard_can.cpp
 
 }  // namespace bmsdaughter
 #endif  //BLAZEFIRMWARE_DAUGHTERBOARD_H

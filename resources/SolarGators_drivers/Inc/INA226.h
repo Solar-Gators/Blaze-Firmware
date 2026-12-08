@@ -2,11 +2,24 @@
 #ifndef BLAZEFIRMWARE_INA226_H
 #define BLAZEFIRMWARE_INA226_H
 
-extern "C" {
-#include "stm32g4xx_hal.h"
-}
-
 #include <cstdint>
+
+// each board only has its own family's HAL on the include path, so use whichever one exists
+#if __has_include("stm32g4xx_hal.h")
+#include "stm32g4xx_hal.h"
+#elif __has_include("stm32l4xx_hal.h")
+#include "stm32l4xx_hal.h"
+#elif __has_include("stm32u5xx_hal.h")
+#include "stm32u5xx_hal.h"
+#endif
+
+#if defined(HAL_I2C_MODULE_ENABLED)
+#define INA226_AVAILABLE 1
+#else
+#define INA226_AVAILABLE 0
+#endif
+
+#if INA226_AVAILABLE
 
 class INA226 {
 public:
@@ -60,5 +73,7 @@ private:
     uint16_t computeCalibration(float shunt_res_ohm, float max_current_A);
 };
 
+
+#endif  // INA226_AVAILABLE
 
 #endif  //BLAZEFIRMWARE_INA226_H

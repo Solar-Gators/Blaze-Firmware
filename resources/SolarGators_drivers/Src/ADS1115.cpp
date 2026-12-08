@@ -1,5 +1,7 @@
 #include "ADS1115.h"
 
+#if ADS1115_AVAILABLE
+
 ADS1115::ADS1115(I2C_HandleTypeDef* hi2c, Addr7 addr7, Pga pga, DataRate dr)
     : hi2c_(hi2c),
       // STM32 HAL expects the device address in 8-bit form (7-bit address left-shifted by 1).
@@ -222,3 +224,5 @@ void ADS1115::setPga(Pga pga) {
 void ADS1115::setDataRate(DataRate dr) {
     dr_ = dr;
 }
+
+#endif  // ADS1115_AVAILABLE

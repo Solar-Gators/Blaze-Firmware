@@ -7,6 +7,7 @@
 #include "cmsis_os.h"
 
 #include "Daughterboard.h"
+#include "daughterboard_can.h"
 
 void userStartVoltagesCheck(void* argument)
 {
@@ -60,9 +61,18 @@ void userStartCANMessages(void* argument)
 {
     (void) argument;
 
+    while (!bmsdaughter::canInit())
+        osDelay(100);
+
+    const uint32_t period_ticks = (bmsdaughter::CanTxPeriodMs * osKernelGetTickFreq()) / 1000u;
+    uint32_t next_wake = osKernelGetTickCount();
+
     for (;;)
     {
-        osDelay(1);
+        bmsdaughter::sendStatusMessage();
+
+        next_wake += period_ticks;
+        osDelayUntil(next_wake);
     }
 }
 

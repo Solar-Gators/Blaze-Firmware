@@ -10,9 +10,25 @@
 
 
 #pragma once
-#include "stm32g4xx_hal.h"   // replace with your device's HAL header
 #include <cstdint>
 #include <cstddef>
+
+// each board only has its own family's HAL on the include path, so use whichever one exists
+#if __has_include("stm32g4xx_hal.h")
+#include "stm32g4xx_hal.h"
+#elif __has_include("stm32l4xx_hal.h")
+#include "stm32l4xx_hal.h"
+#elif __has_include("stm32u5xx_hal.h")
+#include "stm32u5xx_hal.h"
+#endif
+
+#if defined(HAL_SPI_MODULE_ENABLED)
+#define BTS71040_AVAILABLE 1
+#else
+#define BTS71040_AVAILABLE 0
+#endif
+
+#if BTS71040_AVAILABLE
 
 /**
  * BTS71040-4ESA driver (STM32 HAL, C++)
@@ -156,5 +172,7 @@ private:
 
 
 
+
+#endif  // BTS71040_AVAILABLE
 
 #endif /* INC_BTS71040_HPP_ */
