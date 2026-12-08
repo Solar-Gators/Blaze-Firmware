@@ -1,163 +1,359 @@
 /*
- * Contactors.hpp
+ * bts71040.cpp
  *
+ * Implementation of the Bts71040 driver. See bts71040.hpp for the SPI
+ * configuration, the pipelined-response protocol, and the checksum notes.
  *
+ * Original author: Ahmed (last year's Central board). Carried into Blaze.
  */
 
-#ifndef INC_BTS71040_HPP_
-#define INC_BTS71040_HPP_
+#include "bts71040.hpp"
 
-#pragma once
-#include <cstddef>
-#include <cstdint>
-
-#include "stm32g4xx_hal.h"  // replace with your device's HAL header
-
-/**
- * BTS71040-4ESA driver (STM32 HAL, C++)
- *
- * SPI: 8-bit frames, MSB first, CPOL=0, CPHA=1 (sample on falling edge, SO updates on rising).
- * Max SCLK 5 MHz. Responses are returned one frame later.
- *
- * You must configure and init HAL SPI (master) externally.
- */
-
-class Bts71040
+static inline void spin_nops(uint16_t n)
 {
-   public:
-    struct Pins
+    for (uint16_t i = 0; i < n; ++i)
+        __NOP();
+}
+
+Bts71040::Bts71040(SPI_HandleTypeDef* hspi, const Pins& pins) : hspi_(hspi), pins_(pins)
+{
+    // Start with CS de-asserted (idle high) so the bus is in a known state.
+    HAL_GPIO_WritePin(pins_.ncs_port, pins_.ncs_pin, GPIO_PIN_SET);
+}
+
+void Bts71040::setCsDelays(uint16_t setup_nops, uint16_t hold_nops)
+{
+    cs_setup_nops_ = setup_nops;
+    cs_hold_nops_ = hold_nops;
+}
+
+inline void Bts71040::csLow()
+{
+    HAL_GPIO_WritePin(pins_.ncs_port, pins_.ncs_pin, GPIO_PIN_RESET);
+    spin_nops(cs_setup_nops_);
+}
+
+inline void Bts71040::csHigh()
+{
+    spin_nops(cs_hold_nops_);
+    HAL_GPIO_WritePin(pins_.ncs_port, pins_.ncs_pin, GPIO_PIN_SET);
+}
+
+/* ---------------- GPIO INx helpers ---------------- */
+
+void Bts71040::setChannel(uint8_t ch, bool on)
+{
+    // ch is 1-based (1..4) and maps to IN0..IN3.
+    if (ch < 1 || ch > 4)
+        return;
+    HAL_GPIO_WritePin(
+        pins_.in_port[ch - 1], pins_.in_pin[ch - 1], on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+void Bts71040::writeInputsMask(uint8_t mask4)
+{
+    for (uint8_t i = 0; i < 4; ++i)
     {
-        GPIO_TypeDef* ncs_port;
-        uint16_t ncs_pin;
-        GPIO_TypeDef* in_port[4];
-        uint16_t in_pin[4];
+        GPIO_PinState s = (mask4 & (1u << i)) ? GPIO_PIN_SET : GPIO_PIN_RESET;
+        HAL_GPIO_WritePin(pins_.in_port[i], pins_.in_pin[i], s);
+    }
+}
+
+uint8_t Bts71040::readInputsMask() const
+{
+    uint8_t m = 0;
+    for (uint8_t i = 0; i < 4; ++i)
+    {
+        if (HAL_GPIO_ReadPin(pins_.in_port[i], pins_.in_pin[i]) == GPIO_PIN_SET)
+            m |= (1u << i);
+    }
+    return m;
+}
+
+/* ---------------- SPI core ---------------- */
+
+HAL_StatusTypeDef Bts71040::transfer8(uint8_t tx, uint8_t& rx)
+{
+    // One 8-bit frame: CS low, exchange a byte, CS high. The byte read back is
+    // the response to the PREVIOUS command (pipelined protocol, see header).
+    csLow();
+    HAL_StatusTypeDef st = HAL_SPI_TransmitReceive(hspi_, &tx, &rx, 1, 2);
+    csHigh();
+    last_rx_ = rx;
+    return st;
+}
+
+HAL_StatusTypeDef Bts71040::xfer8(uint8_t tx, uint8_t& rx)
+{
+    return transfer8(tx, rx);
+}
+
+/* ---------------- High-level commands ---------------- */
+
+// OUT write: opcode 1000 dddd, lower nibble selects channels ON.
+HAL_StatusTypeDef Bts71040::writeOUT(uint8_t out_mask4, uint8_t* prev_resp)
+{
+    uint8_t rx = 0;
+    HAL_StatusTypeDef st = transfer8(static_cast<uint8_t>(WR_OUT | (out_mask4 & 0x0F)), rx);
+    // The byte returned is the previous frame's response (pipeline).
+    if (st == HAL_OK && prev_resp)
+        *prev_resp = rx;
+    return st;
+}
+
+// OUT read: send the read command, then a dummy byte to clock out the response.
+HAL_StatusTypeDef Bts71040::readOUT(uint8_t& out_mask4)
+{
+    uint8_t rx = 0;
+    // Step 1: issue read command (byte returned belongs to the prior frame).
+    HAL_StatusTypeDef st = transfer8(RD_OUT, rx);
+    if (st != HAL_OK)
+        return st;
+    // Step 2: dummy frame clocks out the RD_OUT response.
+    st = transfer8(0x00, rx);
+    if (st != HAL_OK)
+        return st;
+    // Response (datasheet Table 32): lower nibble carries OUT[3:0].
+    out_mask4 = (rx & 0x0F);
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Bts71040::readSTDDIAG(StdDiag& d)
+{
+    uint8_t r = 0;
+    HAL_StatusTypeDef st = transfer8(RD_STDDIAG, r);  // prime
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, r);  // fetch
+    if (st != HAL_OK)
+        return st;
+
+    // STDDIAG payload is the lower 6 bits: TER/CSV/LHI/SLP/SBM/VSMON.
+    uint8_t payload = r & 0x3F;
+    d.raw = payload;
+    d.TER = (payload >> 5) & 0x1;
+    d.CSV = (payload >> 4) & 0x1;
+    d.LHI = (payload >> 3) & 0x1;
+    d.SLP = (payload >> 2) & 0x1;
+    d.SBM = (payload >> 1) & 0x1;
+    d.VSMON = (payload >> 0) & 0x1;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Bts71040::readWRNDIAG(WrnDiag& d)
+{
+    uint8_t r = 0;
+    HAL_StatusTypeDef st = transfer8(RD_WRNDIAG, r);
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, r);
+    if (st != HAL_OK)
+        return st;
+    // WRNDIAG payload: one warning bit per channel in the lower nibble.
+    uint8_t payload = r & 0x0F;
+    d.raw = payload;
+    for (int i = 0; i < 4; ++i)
+        d.WRN[i] = (payload >> i) & 0x1;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Bts71040::readERRDIAG(ErrDiag& d)
+{
+    uint8_t r = 0;
+    HAL_StatusTypeDef st = transfer8(RD_ERRDIAG, r);
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, r);
+    if (st != HAL_OK)
+        return st;
+    // ERRDIAG payload: one error bit per channel in the lower nibble.
+    uint8_t payload = r & 0x0F;
+    d.raw = payload;
+    for (int i = 0; i < 4; ++i)
+        d.ERR[i] = (payload >> i) & 0x1;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef Bts71040::readRCS(uint8_t& rcs3)
+{
+    uint8_t r = 0;
+    HAL_StatusTypeDef st = transfer8(RD_RCS, r);
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, r);
+    if (st != HAL_OK)
+        return st;
+    rcs3 = (r & 0x07);
+    return HAL_OK;
+}
+
+/* ---- Config writes ---- */
+
+HAL_StatusTypeDef Bts71040::writeDCR(uint8_t dcr_low4, uint8_t* prev_resp)
+{
+    uint8_t rx = 0;
+    HAL_StatusTypeDef st = transfer8(static_cast<uint8_t>(WR_DCR | (dcr_low4 & 0x0F)), rx);
+    if (st == HAL_OK && prev_resp)
+        *prev_resp = rx;
+    return st;
+}
+
+HAL_StatusTypeDef Bts71040::setSWR(bool swr, uint8_t* prev_resp)
+{
+    // DCR's low nibble holds SWR (bit 3) + MUX (bits 2:0). Read-modify-write so
+    // we flip only SWR and keep the current MUX selection.
+    uint8_t cur = 0;
+    // Read DCR via the command + dummy sequence. Check both transfers: on a bus
+    // error we must not write back a bank bit computed from a garbage read.
+    HAL_StatusTypeDef st = transfer8(RD_DCR, cur);
+    if (st != HAL_OK)
+        return st;
+    st = transfer8(0x00, cur);
+    if (st != HAL_OK)
+        return st;
+
+    uint8_t low4 = cur & 0x0F;
+    if (swr)
+        low4 |= DCR_SWR_MASK;
+    else
+        low4 &= ~DCR_SWR_MASK;
+    return writeDCR(low4, prev_resp);
+}
+
+HAL_StatusTypeDef Bts71040::writeHWCR(uint8_t hwcr_low4, uint8_t* prev_resp)
+{
+    uint8_t rx = 0;
+    HAL_StatusTypeDef st = transfer8(static_cast<uint8_t>(WR_HWCR | (hwcr_low4 & 0x0F)), rx);
+    if (st == HAL_OK && prev_resp)
+        *prev_resp = rx;
+    return st;
+}
+
+HAL_StatusTypeDef Bts71040::writePCS(uint8_t pcs_low4, bool setSWRBefore)
+{
+    if (setSWRBefore)
+    {
+        // PCS lives in the SWR = 1 register bank.
+        HAL_StatusTypeDef st = setSWR(true, nullptr);
+        if (st != HAL_OK)
+            return st;
+    }
+    uint8_t rx = 0;
+    return transfer8(static_cast<uint8_t>(WR_PCS | (pcs_low4 & 0x0F)), rx);
+}
+
+HAL_StatusTypeDef Bts71040::writeOCR(uint8_t ocr_low4, bool setSWRBefore)
+{
+    if (setSWRBefore)
+    {
+        // OCR lives in the SWR = 0 register bank.
+        HAL_StatusTypeDef st = setSWR(false, nullptr);
+        if (st != HAL_OK)
+            return st;
+    }
+    uint8_t rx = 0;
+    return transfer8(static_cast<uint8_t>(WR_OCR | (ocr_low4 & 0x0F)), rx);
+}
+
+HAL_StatusTypeDef Bts71040::writeKRC(uint8_t krc_low4, bool setSWRBefore)
+{
+    if (setSWRBefore)
+    {
+        // KRC lives in the SWR = 0 register bank.
+        HAL_StatusTypeDef st = setSWR(false, nullptr);
+        if (st != HAL_OK)
+            return st;
+    }
+    uint8_t rx = 0;
+    return transfer8(static_cast<uint8_t>(WR_KRC | (krc_low4 & 0x0F)), rx);
+}
+
+HAL_StatusTypeDef Bts71040::writeRCD(uint8_t rcd_low4, bool setSWRBefore)
+{
+    if (setSWRBefore)
+    {
+        // RCD lives in the SWR = 1 register bank.
+        HAL_StatusTypeDef st = setSWR(true, nullptr);
+        if (st != HAL_OK)
+            return st;
+    }
+    uint8_t rx = 0;
+    return transfer8(static_cast<uint8_t>(WR_RCD | (rcd_low4 & 0x0F)), rx);
+}
+
+HAL_StatusTypeDef Bts71040::writeICS(uint8_t csr_low4, bool setSWRBefore)
+{
+    if (setSWRBefore)
+    {
+        // ICS lives in the SWR = 1 register bank.
+        HAL_StatusTypeDef st = setSWR(true, nullptr);
+        if (st != HAL_OK)
+            return st;
+    }
+    uint8_t rx = 0;
+    return transfer8(static_cast<uint8_t>(WR_ICS | (csr_low4 & 0x0F)), rx);
+}
+
+/* ---------------- Checksum calculation helper ----------------
+ * Column-parity checksum over the configuration registers, per the datasheet
+ * checksum definition (Table 34/35). Rows = {OCR, RCD, KRC, SRC, HWCR/PCS};
+ * columns = bit3..bit0; parity alternates even/odd/even/odd -> CSR[3:0].
+ *
+ * IMPORTANT: this must reproduce the datasheet's algorithm exactly. Validate on
+ * hardware by reading STDDIAG.CSV after writeICS() (0 = pass).
+ */
+uint8_t Bts71040::computeChecksum4(uint8_t OCR,
+                                   uint8_t RCD,
+                                   uint8_t KRC,
+                                   uint8_t SRC,
+                                   bool COL,
+                                   uint8_t PCC)
+{
+    auto parity_even = [](uint8_t col) -> uint8_t
+    {
+        // 1 if the number of set bits is odd, else 0 (even parity bit).
+        uint8_t ones = __builtin_popcount(col & 0x1F);
+        return (ones & 1u) ? 1u : 0u;
+    };
+    auto parity_odd = [](uint8_t col) -> uint8_t { return parity_even(col) ? 0u : 1u; };
+
+    // Build one column (bit index `bit`) by stacking the five rows into bits 0..4.
+    auto make_col = [&](int bit) -> uint8_t
+    {
+        uint8_t c = 0;
+        c |= ((OCR >> bit) & 1u) << 0;
+        c |= ((RCD >> bit) & 1u) << 1;
+        c |= ((KRC >> bit) & 1u) << 2;
+        c |= ((SRC >> bit) & 1u) << 3;
+
+        // HWCR/PCS row maps (0, COL, PCC1, PCC0) across columns bit3..bit0.
+        uint8_t hwpcs_row = 0;
+        switch (bit)
+        {
+            case 3:
+                hwpcs_row = 0;
+                break;
+            case 2:
+                hwpcs_row = COL ? 1 : 0;
+                break;
+            case 1:
+                hwpcs_row = (PCC >> 1) & 1u;
+                break;
+            case 0:
+                hwpcs_row = (PCC >> 0) & 1u;
+                break;
+            default:
+                hwpcs_row = 0;
+                break;
+        }
+        c |= (hwpcs_row & 1u) << 4;
+        return c;
     };
 
-    // Parsed diagnostics (subset of datasheet’s STDDIAG/WRNDIAG/ERRDIAG)
-    struct StdDiag
-    {
-        bool TER;     // transmission error
-        bool CSV;     // checksum verification failed
-        bool LHI;     // limp-home input high
-        bool SLP;     // sleep mode monitor
-        bool SBM;     // switch bypass monitor (for selected channel in DCR.MUX)
-        bool VSMON;   // VS dropped below UV/Thermal prot
-        uint8_t raw;  // full 6-bit payload (lower 6 bits of STDDIAG frame)
-    };
+    uint8_t CSR3 = parity_even(make_col(3));
+    uint8_t CSR2 = parity_odd(make_col(2));
+    uint8_t CSR1 = parity_even(make_col(1));
+    uint8_t CSR0 = parity_odd(make_col(0));
 
-    struct WrnDiag
-    {
-        bool WRN[4];  // per-channel warning: OC/OT/delta-T
-        uint8_t raw;  // lower 4 bits of WRNDIAG
-    };
-
-    struct ErrDiag
-    {
-        bool ERR[4];  // per-channel latched-off
-        uint8_t raw;  // lower 4 bits of ERRDIAG
-    };
-
-    // Handle lifetime is external; we don't own SPI.
-    Bts71040(SPI_HandleTypeDef* hspi, const Pins& pins);
-
-    // Optional small extra delay around CS (nops). 0 by default.
-    void setCsDelays(uint16_t setup_nops, uint16_t hold_nops);
-
-    // --- Channel control on INx GPIOs ---
-    void setChannel(uint8_t ch, bool on);  // ch = 1..4
-    void writeInputsMask(uint8_t mask4);   // bit0..bit3 -> IN1..IN4
-    uint8_t readInputsMask() const;        // read back GPIO state
-
-    // --- SPI (8-bit) transfers; returns "current frame RX" and stores as last_rx_ ---
-    HAL_StatusTypeDef xfer8(uint8_t tx, uint8_t& rx);
-    // Do a dummy transfer to fetch the "previous frame" response without sending a command
-    HAL_StatusTypeDef fetchPrev(uint8_t& prev_rx) { return xfer8(0x00, prev_rx); }
-
-    // --- High-level commands (auto-handle one-frame delayed response where relevant) ---
-    // OUT register (write channel ON/OFF via SPI register, independent of GPIO IN pins if COL=AND)
-    HAL_StatusTypeDef writeOUT(uint8_t out_mask4, uint8_t* prev_resp = nullptr);
-    HAL_StatusTypeDef readOUT(uint8_t& out_mask4);  // does proper two-frame sequence internally
-
-    // Diagnostics (each returns the response to the *previous* frame; we do a dummy pre-read)
-    HAL_StatusTypeDef readSTDDIAG(StdDiag& d);
-    HAL_StatusTypeDef readWRNDIAG(WrnDiag& d);
-    HAL_StatusTypeDef readERRDIAG(ErrDiag& d);
-
-    // Read Restart Counter Status (RCS) for MUX-selected channel (3-bit value 0..7)
-    HAL_StatusTypeDef readRCS(uint8_t& rcs3);
-
-    // DCR: set MUX (OFF/ON mapping) and/or SWR; raw 4-bit
-    HAL_StatusTypeDef writeDCR(uint8_t dcr_low4, uint8_t* prev_resp = nullptr);
-
-    // HWCR: CLC (clear all counters/latches), RST, SLP(read-only), COL
-    HAL_StatusTypeDef writeHWCR(uint8_t hwcr_low4, uint8_t* prev_resp = nullptr);
-
-    // PCS: per selected MUX channel — SRCS (slew), CLCS (clear), PCCn (parallel config)
-    HAL_StatusTypeDef writePCS(uint8_t pcs_low4, bool setSWRBefore = true);
-
-    // OCR/KRC/RCD writes (setSWRBefore controls DCR.SWR per table)
-    HAL_StatusTypeDef writeOCR(uint8_t ocr_low4, bool setSWRBefore = false);
-    HAL_StatusTypeDef writeKRC(uint8_t krc_low4, bool setSWRBefore = false);
-    HAL_StatusTypeDef writeRCD(uint8_t rcd_low4, bool setSWRBefore = true);
-
-    // ICS checksum input (4-bit). Call after configuring registers, then check STDDIAG.CSV.
-    HAL_StatusTypeDef writeICS(uint8_t csr_low4, bool setSWRBefore = true);
-
-    // Helpers
-    // Compute 4-bit checksum from config fields per datasheet (pass the actual 4-bit fields you set)
-    static uint8_t computeChecksum4(uint8_t OCR,
-                                    uint8_t RCD,
-                                    uint8_t KRC,
-                                    uint8_t SRC,
-                                    bool COL,
-                                    uint8_t PCC);
-
-   private:
-    SPI_HandleTypeDef* hspi_;
-    Pins pins_{};
-    uint16_t cs_setup_nops_ = 0;
-    uint16_t cs_hold_nops_ = 0;
-    uint8_t last_rx_ = 0x00;
-
-    // --- Wire protocol constants (8-bit commands) ---
-    // Read commands (0xxxADDR)
-    static constexpr uint8_t RD_OUT = 0x00;      // 0xxx0000
-    static constexpr uint8_t RD_RCS = 0x08;      // 0xxx1000
-    static constexpr uint8_t RD_SRC = 0x09;      // 0xxx1001
-    static constexpr uint8_t RD_OCR = 0x04;      // 0xxx0100
-    static constexpr uint8_t RD_RCD = 0x0C;      // 0xxx1100
-    static constexpr uint8_t RD_KRC = 0x05;      // 0xxx0101
-    static constexpr uint8_t RD_PCS = 0x0D;      // 0xxx1101
-    static constexpr uint8_t RD_HWCR = 0x06;     // 0xxx0110
-    static constexpr uint8_t RD_ICS = 0x0E;      // 0xxx1110
-    static constexpr uint8_t RD_DCR = 0x07;      // 0xxxx111
-    static constexpr uint8_t RD_WRNDIAG = 0x01;  // 0xxxx001
-    static constexpr uint8_t RD_STDDIAG = 0x02;  // 0xxxx010
-    static constexpr uint8_t RD_ERRDIAG = 0x03;  // 0xxxx011
-
-    // Write commands (11aa dddd / 10 dddddd patterns)
-    static constexpr uint8_t WR_OUT = 0x80;   // 100x dddd (we send 1000 dddd)
-    static constexpr uint8_t WR_OCR = 0xC0;   // 1100 dddd (SWR=0)
-    static constexpr uint8_t WR_RCD = 0xC0;   // 1100 dddd (SWR=1)
-    static constexpr uint8_t WR_KRC = 0xD0;   // 1101 dddd (SWR=0)
-    static constexpr uint8_t WR_PCS = 0xD0;   // 1101 dddd (SWR=1)
-    static constexpr uint8_t WR_HWCR = 0xE0;  // 1110 dddd (SWR=0)
-    static constexpr uint8_t WR_ICS = 0xE0;   // 1110 dddd (SWR=1)
-    static constexpr uint8_t WR_DCR = 0xF0;   // 1111 dddd (SWR=x)
-
-    // DCR bit helpers
-    static constexpr uint8_t DCR_SWR_MASK = 0x08;  // bit3
-    static constexpr uint8_t DCR_MUX_MASK = 0x07;  // bits2:0
-
-    // CS helpers
-    inline void csLow();
-    inline void csHigh();
-
-    // Internal: perform one 8-bit TX/RX with CS handling
-    HAL_StatusTypeDef transfer8(uint8_t tx, uint8_t& rx);
-
-    // Convenience to set DCR.SWR bit without changing MUX
-    HAL_StatusTypeDef setSWR(bool swr, uint8_t* prev_resp = nullptr);
-};
-
-#endif /* INC_BTS71040_HPP_ */
+    return static_cast<uint8_t>((CSR3 << 3) | (CSR2 << 2) | (CSR1 << 1) | (CSR0 << 0));
+}
