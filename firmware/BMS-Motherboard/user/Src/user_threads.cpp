@@ -3,7 +3,8 @@
 //
 // Standalone hardware test (no BmsManager):
 //   1. ADS1115 current sense (AIN0 low-range, AIN1 high-range) on I2C3
-//   2. Contactor switching via IN0/IN1 + BTS71040 OUT register on SPI1
+//   2. Contactor close test via IN0/IN1 + BTS71040 OUT register on SPI1
+//      (always closes, no CAN needed; set kContactorTest = Cycle to click them repeatedly)
 //   3. Daughterboard CAN RX on FDCAN3, decoded by DaughterboardManager
 //
 // Watch `g_test` in the debugger (Live Watch) to see results.
@@ -25,11 +26,18 @@ extern SPI_HandleTypeDef hspi1;
 
 // ========== Test configuration ==========
 
-/** true: contactors close on the boot timer alone (no daughterboard needed).
- *  false: contactors close only while daughterboard CAN data is fresh. */
-static constexpr bool kContactorsIgnoreCan = false;
+/** Contactor test mode:
+ *  HoldClosed: 1 s open -> IN0 -> 500 ms -> both closed, then stay closed.
+ *  Cycle:      same close sequence, hold kCycleClosedMs, open for kCycleOpenMs, repeat
+ *              (listen for the clicks / watch g_test.cycle_count). */
+enum class ContactorTest : uint8_t { HoldClosed, Cycle };
+static constexpr ContactorTest kContactorTest = ContactorTest::HoldClosed;
+static constexpr uint32_t kCycleClosedMs = 3000;
+static constexpr uint32_t kCycleOpenMs = 2000;
+
 static constexpr uint32_t kContactorBootDelayMs = 1000;
-static constexpr uint32_t kContactorStaggerDelayMs = 500;
+static constexpr uint32_t kContactorStaggerDelayMs = 1000;
+static constexpr uint32_t kBtsReadbackPeriodMs = 100;
 static constexpr uint32_t kAdcReadPeriodMs = 100;
 static constexpr uint32_t kLoopPeriodMs = 10;
 static constexpr uint8_t kBtsOutBothMask = 0x03u;  /* OUT0 + OUT1 */
@@ -52,7 +60,15 @@ struct TestStatus {
     float high_temp_C;
     uint16_t pack_voltage_cV;
 
-    uint8_t contactor_mask;  /* bit0 = IN0, bit1 = IN1 */
+    uint8_t contactor_mask;  /* commanded GPIO: bit0 = IN0, bit1 = IN1 */
+    bool contactors_closed;  /* close sequence finished, both commanded closed */
+    uint32_t cycle_count;    /* completed close/open cycles (Cycle mode) */
+
+    /* BTS71040 SPI readback: confirms the driver actually switched its outputs */
+    uint8_t bts_out_readback;  /* OUT register, bit0 = OUT0, bit1 = OUT1; should match contactor_mask */
+    uint8_t bts_errdiag;       /* ERRDIAG per channel; nonzero = overcurrent/overtemp/open load */
+    bool bts_spi_ok;
+    uint32_t bts_spi_err_count;
 };
 volatile TestStatus g_test{};
 
@@ -82,19 +98,29 @@ static Bts71040 bts71040(&hspi1, makeBts71040Pins());
 static Bts71040* s_bts71040 = nullptr;
 static osMutexId_t s_spi1_mutex{nullptr};  /* unused in single-task test; helpers are null-safe */
 
-// ========== Current conversion (copied from BmsManager calibration) ==========
+// ========== Current conversion (linear fit from bench data, 0-60 A) ==========
+// AIN0 (low range, v0):  amps = -36.922 * v0 + 62.207   R^2 = 0.999996, valid 0-~55 A
+//   v0 bottoms out near 0.17 V at 60 A, so don't trust it above ~55 A.
+// AIN1 (high range, v1): amps = -231.558 * v1 + 527.346 R^2 = 0.99984,  valid 0-60 A
 
-static float currentLow(float x) {
-    return (((((3.96652f * x
-                - 28.7536f) * x
-                + 78.1917f) * x
-                - 98.0655f) * x
-                + 92.6744f) * x
-                - 72.9240f);
-}
+static constexpr float kLowSlope      = -36.922f;
+static constexpr float kLowIntercept  =  62.207f;
+static constexpr float kHighSlope     = -231.558f;
+static constexpr float kHighIntercept =  527.346f;
 
-static float currentHigh(float x) {
-    return 150.63f * x - 250.41f;
+/** Use low range below this, high range above (A). Hysteresis stops chatter at the edge. */
+static constexpr float kRangeSwitchUpA   = 50.0f;
+static constexpr float kRangeSwitchDownA = 45.0f;
+
+static float currentLow(float v0)  { return kLowSlope  * v0 + kLowIntercept;  }
+static float currentHigh(float v1) { return kHighSlope * v1 + kHighIntercept; }
+
+/** Pick the more accurate channel: low range is ~6x more sensitive but saturates near 55 A. */
+static float currentBlended(float i_low, float i_high) {
+    static bool s_use_high = false;
+    if (!s_use_high && i_low  > kRangeSwitchUpA)   { s_use_high = true;  }
+    if ( s_use_high && i_high < kRangeSwitchDownA) { s_use_high = false; }
+    return s_use_high ? i_high : i_low;
 }
 
 // ========== Contactors ==========
@@ -208,6 +234,67 @@ static bool maintainContactorStagger(uint32_t now_ms) {
     return false;
 }
 
+/** Read OUT + ERRDIAG back over SPI so a dead contactor can be split into
+ *  "driver never switched" vs "driver switched but contactor/wiring didn't". */
+static void readBackBts71040() {
+    if (s_bts71040 == nullptr) {
+        return;
+    }
+
+    uint8_t out = 0;
+    Bts71040::ErrDiag err{};
+    lockSpi1();
+    const bool ok = (s_bts71040->readOUT(out) == HAL_OK) &&
+                    (s_bts71040->readERRDIAG(err) == HAL_OK);
+    unlockSpi1();
+
+    g_test.bts_spi_ok = ok;
+    if (ok) {
+        g_test.bts_out_readback = out;
+        g_test.bts_errdiag = err.raw;
+    } else {
+        g_test.bts_spi_err_count = g_test.bts_spi_err_count + 1;
+    }
+}
+
+enum class CyclePhase : uint8_t { Closing, HoldClosed, Open };
+static CyclePhase s_cycle_phase = CyclePhase::Closing;
+static uint32_t s_cycle_phase_start_ms = 0;
+
+/** Cycle mode: run the close sequence, hold closed, open, wait, repeat.
+ *  The 1 s all-open wait inside the stagger runs again each cycle. */
+static bool runContactorCycle(uint32_t now_ms) {
+    switch (s_cycle_phase) {
+    case CyclePhase::Closing:
+        if (maintainContactorStagger(now_ms)) {
+            s_cycle_phase = CyclePhase::HoldClosed;
+            s_cycle_phase_start_ms = now_ms;
+            return true;
+        }
+        return false;
+
+    case CyclePhase::HoldClosed:
+        driveContactorMask(kBtsOutBothMask);
+        if ((now_ms - s_cycle_phase_start_ms) >= kCycleClosedMs) {
+            driveContactorMask(0x00u);
+            s_cycle_phase = CyclePhase::Open;
+            s_cycle_phase_start_ms = now_ms;
+            g_test.cycle_count = g_test.cycle_count + 1;
+            return false;
+        }
+        return true;
+
+    case CyclePhase::Open:
+    default:
+        driveContactorMask(0x00u);
+        if ((now_ms - s_cycle_phase_start_ms) >= kCycleOpenMs) {
+            resetContactorStagger();
+            s_cycle_phase = CyclePhase::Closing;
+        }
+        return false;
+    }
+}
+
 // ========== Setup ==========
 
 static void setup() {
@@ -230,7 +317,7 @@ void userDefaultTask(void* argument)
 {
     (void)argument;
     for (;;) {
-        HAL_GPIO_TogglePin(OK_GPIO_Port, OK_Pin);
+        HAL_GPIO_WritePin(OK_GPIO_Port, OK_Pin, GPIO_PIN_SET);
         osDelay(500);
     }
 }
@@ -240,9 +327,15 @@ void userLoggingTask(void* argument)
 {
     (void)argument;
 
+    float adcv0 = 0;
+    float adcv1 = 0;
+    float adc_current_low = 0;
+    float adc_current_high = 0;
+
     setup();
 
     uint32_t last_adc_ms = 0;
+    uint32_t last_bts_ms = 0;
 
     for (;;) {
         const uint32_t now = osKernelGetTickCount();
@@ -252,7 +345,6 @@ void userLoggingTask(void* argument)
         while (daughter_can.read(rx)) {
             daughterboards.handleMessage(rx, now);
             g_test.can_rx_count = g_test.can_rx_count + 1;
-            HAL_GPIO_TogglePin(ERROR_GPIO_Port, ERROR_Pin);
         }
         g_test.can_rx_dropped = static_cast<uint32_t>(daughter_can.rx_dropped());
 
@@ -272,24 +364,28 @@ void userLoggingTask(void* argument)
                             (adc.readSingleEnded(1, v1) == HAL_OK);
             g_test.adc_ok = ok;
             if (ok) {
-                g_test.ain0_V = v0;
-                g_test.ain1_V = v1;
-                g_test.current_low_A = currentLow(v0);
-                g_test.current_high_A = currentHigh(v1);
+                adcv0 = v0;
+                adcv1 = v1;
+                adc_current_low = currentLow(v0);
+                adc_current_high = currentHigh(v1);
             } else {
                 g_test.adc_err_count = g_test.adc_err_count + 1;
             }
             last_adc_ms = now;
         }
 
-        // ---- Contactors ----
-        if (kContactorsIgnoreCan || g_test.daughter_online) {
-            (void)maintainContactorStagger(now);
+        // ---- Contactor test (independent of CAN / daughterboard) ----
+        if (kContactorTest == ContactorTest::Cycle) {
+            g_test.contactors_closed = runContactorCycle(now);
         } else {
-            resetContactorStagger();
-            driveContactorMask(0x00u);
+            g_test.contactors_closed = maintainContactorStagger(now);
         }
         g_test.contactor_mask = readContactorOutMask();
+
+        if ((now - last_bts_ms) >= kBtsReadbackPeriodMs) {
+            readBackBts71040();
+            last_bts_ms = now;
+        }
 
         osDelay(kLoopPeriodMs);
     }

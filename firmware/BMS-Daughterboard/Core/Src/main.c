@@ -53,28 +53,28 @@ SPI_HandleTypeDef hspi3;
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .stack_size = 128 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for CheckVoltages */
 osThreadId_t CheckVoltagesHandle;
 const osThreadAttr_t CheckVoltages_attributes = {
   .name = "CheckVoltages",
-  .stack_size = 128 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityHigh3,
 };
 /* Definitions for CheckTemps */
 osThreadId_t CheckTempsHandle;
 const osThreadAttr_t CheckTemps_attributes = {
   .name = "CheckTemps",
-  .stack_size = 128 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityHigh2,
 };
 /* Definitions for CANMessages */
 osThreadId_t CANMessagesHandle;
 const osThreadAttr_t CANMessages_attributes = {
   .name = "CANMessages",
-  .stack_size = 128 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityHigh,
 };
 /* USER CODE BEGIN PV */

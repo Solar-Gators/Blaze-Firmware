@@ -70,6 +70,12 @@ bool canInit()
 
     if (HAL_CAN_ConfigFilter(&hcan1, &filter) != HAL_OK)
         return false;
+
+    // Automatic bus-off recovery. CubeMX has AutoBusOff = DISABLE, which leaves the controller
+    // silent forever after a bus-off. MCR is still in init mode here (before HAL_CAN_Start).
+    if (hcan1.State == HAL_CAN_STATE_READY)
+        SET_BIT(hcan1.Instance->MCR, CAN_MCR_ABOM);
+
     return HAL_CAN_Start(&hcan1) == HAL_OK;
 }
 
@@ -78,20 +84,45 @@ CanTxStats getCanTxStats()
     return tx_stats;
 }
 
-// Sends VOLTAGE_EXTREMES, HIGH_TEMP and AVERAGES. Nothing is sent until the
+namespace
+{
+
+// Snapshot the controller's error state into tx_stats for Live Watch.
+void updateErrorStats()
+{
+    const uint32_t esr = hcan1.Instance->ESR;
+    const bool bus_off = (esr & CAN_ESR_BOFF) != 0;
+    if (bus_off && !tx_stats.bus_off)
+        tx_stats.bus_off_count++;
+    tx_stats.bus_off = bus_off;
+    tx_stats.error_passive = (esr & CAN_ESR_EPVF) != 0;
+    tx_stats.tec = static_cast<uint8_t>((esr & CAN_ESR_TEC) >> CAN_ESR_TEC_Pos);
+    tx_stats.rec = static_cast<uint8_t>((esr & CAN_ESR_REC) >> CAN_ESR_REC_Pos);
+    tx_stats.last_error_code = static_cast<uint8_t>((esr & CAN_ESR_LEC) >> CAN_ESR_LEC_Pos);
+}
+
+}  // namespace
+
+// Sends VOLTAGE_EXTREMES, HIGH_TEMP and AVERAGES. Normally nothing is sent until the
 // voltage snapshot has been valid at least once, so the motherboard never sees
-// this module as online without real cell data.
+// this module as online without real cell data. CanTestSkipFaultChecks bypasses
+// that and zeroes the fault field (hardware test only).
 void sendStatusMessage()
 {
+    updateErrorStats();
+
     VoltageSnapshot v{};
-    if (!getVoltageSnapshot(v))
+    const bool have_voltages = getVoltageSnapshot(v);
+    if (!have_voltages && !CanTestSkipFaultChecks)
         return;
 
     TempSnapshot t{};
     const bool have_temps = getTempSnapshot(t);
 
+    const uint8_t faults = CanTestSkipFaultChecks ? 0u : v.faults;
+
     sendFrame(CanFrames::encodeVoltageExtremes(clampMv(v.max_mv), clampMv(v.min_mv), v.min_idx,
-                                               v.max_idx, v.faults));
+                                               v.max_idx, faults));
 
     sendFrame(CanFrames::encodeHighTemp(have_temps ? tempOrSentinel(t.max_c) : CanFrames::NO_TEMP_C,
                                         have_temps ? t.max_idx : 0));
