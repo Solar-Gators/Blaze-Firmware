@@ -11,7 +11,8 @@
 
 #include <array>
 
-struct DaughterboardSummaryData {
+struct DaughterboardSummaryData
+{
     /** Pack voltage in centivolts (V × 100). uint16 covers up to 655.35 V. */
     uint16_t total_voltage_cV = 0;
     uint16_t highest_cell_mV = 0;
@@ -25,7 +26,9 @@ struct DaughterboardSummaryData {
 
     uint32_t last_update_ms = 0;
 
-    bool is_online(uint32_t now_ms, uint32_t stale_ms = MotherboardConfig::DAUGHTER_STALE_TIMEOUT_MS) const {
+    bool is_online(uint32_t now_ms,
+                   uint32_t stale_ms = MotherboardConfig::DAUGHTER_STALE_TIMEOUT_MS) const
+    {
         if (last_update_ms == 0)
         {
             return false;
@@ -33,7 +36,8 @@ struct DaughterboardSummaryData {
         return (now_ms - last_update_ms) <= stale_ms;
     }
 
-    void clear() {
+    void clear()
+    {
         total_voltage_cV = 0;
         highest_cell_mV = 0;
         lowest_cell_mV = 0;
@@ -45,7 +49,8 @@ struct DaughterboardSummaryData {
     }
 };
 
-struct ModuleSummaryData {
+struct ModuleSummaryData
+{
     bool valid = false;
     uint8_t module_idx = 0xFF;
 

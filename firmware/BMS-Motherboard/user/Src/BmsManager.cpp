@@ -6,17 +6,20 @@
  */
 
 #include "BmsManager.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#include "cmsis_os.h"
+
+#include "stm32g4xx_hal_tim.h"
+
 #include "DaughterboardManager.h"
 #include "motherboard_config.h"
 
-#include "cmsis_os.h"
-#include "stm32g4xx_hal_tim.h"
-
-#include <cstdint>
-#include <cstring>
-#include <cmath>
-
-namespace {
+namespace
+{
 
 bool isAdvancedPwmTimer(const TIM_HandleTypeDef* tim)
 {
@@ -26,26 +29,34 @@ bool isAdvancedPwmTimer(const TIM_HandleTypeDef* tim)
 /** TIM8 CH1/CH2 → PC6/PC7 (FAN1/FAN2 PWM). Advanced timers need MOE. */
 void startFanPwmOutputs(TIM_HandleTypeDef* tim, uint32_t primary_channel)
 {
-    (void)HAL_TIM_PWM_Start(tim, primary_channel);
-    if (tim->Instance == TIM8) {
-        if (primary_channel != TIM_CHANNEL_1) {
-            (void)HAL_TIM_PWM_Start(tim, TIM_CHANNEL_1);
+    (void) HAL_TIM_PWM_Start(tim, primary_channel);
+    if (tim->Instance == TIM8)
+    {
+        if (primary_channel != TIM_CHANNEL_1)
+        {
+            (void) HAL_TIM_PWM_Start(tim, TIM_CHANNEL_1);
         }
-        if (primary_channel != TIM_CHANNEL_2) {
-            (void)HAL_TIM_PWM_Start(tim, TIM_CHANNEL_2);
+        if (primary_channel != TIM_CHANNEL_2)
+        {
+            (void) HAL_TIM_PWM_Start(tim, TIM_CHANNEL_2);
         }
         __HAL_TIM_MOE_ENABLE(tim);
-    } else if (isAdvancedPwmTimer(tim)) {
+    }
+    else if (isAdvancedPwmTimer(tim))
+    {
         __HAL_TIM_MOE_ENABLE(tim);
     }
 }
 
 void setFanPwmCompareAll(TIM_HandleTypeDef* tim, uint32_t primary_channel, uint32_t pulse)
 {
-    if (tim->Instance == TIM8) {
+    if (tim->Instance == TIM8)
+    {
         __HAL_TIM_SET_COMPARE(tim, TIM_CHANNEL_1, pulse);
         __HAL_TIM_SET_COMPARE(tim, TIM_CHANNEL_2, pulse);
-    } else {
+    }
+    else
+    {
         __HAL_TIM_SET_COMPARE(tim, primary_channel, pulse);
     }
 }
@@ -57,40 +68,41 @@ BmsManager::BmsManager(DaughterboardManager* daughterboards,
                        ADS1115* battery_current_adc,
                        INA226* aux_current_monitor,
                        INA226* fan_current_monitor)
-    : daughterboards_(daughterboards)
-    , battery_current_adc_(battery_current_adc)
-    , aux_current_monitor_(aux_current_monitor)
-    , fan_current_monitor_(fan_current_monitor)
-    , contactor_gpio_port_(nullptr)
-    , contactor_gpio_pin_(0)
-    , contactor_gpio_active_high_(true)  // Default: high = closed
-    , second_contactor_gpio_port_(nullptr)
-    , second_contactor_gpio_pin_(0)
-    , second_contactor_gpio_active_high_(true)
-    , fan_pwm_tim_(nullptr)
-    , fan_pwm_channel_(0)
-    , fan_pwm_initialized_(false)
-    , state_(BmsState::INIT)
-    , active_faults_(0)
-    , state_entry_time_ms_(0)
-    , fault_recovery_start_time_ms_(0)
-    , battery_current_low(0.0f)
-    , battery_current_high(0.0f)
-    , battery_current_A_(0.0f)
-    , aux_current_A_(0.0f)
-    , fan_current_A_(0.0f)
-    , pack_voltage_V_(0.0f)
-    , last_battery_current_update_ms_(0)
-    , last_aux_current_update_ms_(0)
-    , last_fan_current_update_ms_(0)
-    , contactors_closed_(false)
-    , contactor_close_request_(false)
-    , contactor_open_request_(false)
-    , contactor_hold_open_(false)
-    , contactor_stage_start_time_ms_(0)
-    , contactor_stage_active_(false)
-    , contactor_close_time_ms_(0)
-    , fan_speed_percent_(0)
+    : daughterboards_(daughterboards),
+      battery_current_adc_(battery_current_adc),
+      aux_current_monitor_(aux_current_monitor),
+      fan_current_monitor_(fan_current_monitor),
+      contactor_gpio_port_(nullptr),
+      contactor_gpio_pin_(0),
+      contactor_gpio_active_high_(true)  // Default: high = closed
+      ,
+      second_contactor_gpio_port_(nullptr),
+      second_contactor_gpio_pin_(0),
+      second_contactor_gpio_active_high_(true),
+      fan_pwm_tim_(nullptr),
+      fan_pwm_channel_(0),
+      fan_pwm_initialized_(false),
+      state_(BmsState::INIT),
+      active_faults_(0),
+      state_entry_time_ms_(0),
+      fault_recovery_start_time_ms_(0),
+      battery_current_low(0.0f),
+      battery_current_high(0.0f),
+      battery_current_A_(0.0f),
+      aux_current_A_(0.0f),
+      fan_current_A_(0.0f),
+      pack_voltage_V_(0.0f),
+      last_battery_current_update_ms_(0),
+      last_aux_current_update_ms_(0),
+      last_fan_current_update_ms_(0),
+      contactors_closed_(false),
+      contactor_close_request_(false),
+      contactor_open_request_(false),
+      contactor_hold_open_(false),
+      contactor_stage_start_time_ms_(0),
+      contactor_stage_active_(false),
+      contactor_close_time_ms_(0),
+      fan_speed_percent_(0)
 {
     // Config already initialized with defaults in struct
 }
@@ -102,15 +114,17 @@ void BmsManager::setDaughterboardAccessMutex(osMutexId_t mutex_id)
 
 void BmsManager::lockDaughterboards_() const
 {
-    if (daughterboards_access_mutex_ != nullptr) {
-        (void)osMutexAcquire(daughterboards_access_mutex_, osWaitForever);
+    if (daughterboards_access_mutex_ != nullptr)
+    {
+        (void) osMutexAcquire(daughterboards_access_mutex_, osWaitForever);
     }
 }
 
 void BmsManager::unlockDaughterboards_() const
 {
-    if (daughterboards_access_mutex_ != nullptr) {
-        (void)osMutexRelease(daughterboards_access_mutex_);
+    if (daughterboards_access_mutex_ != nullptr)
+    {
+        (void) osMutexRelease(daughterboards_access_mutex_);
     }
 }
 
@@ -125,7 +139,8 @@ void BmsManager::init()
     debug_contactor_enable_ms_ =
         state_entry_time_ms_ + MotherboardConfig::DEBUG_CONTACTOR_STARTUP_GRACE_MS;
 
-    if (fan_pwm_tim_ != nullptr) {
+    if (fan_pwm_tim_ != nullptr)
+    {
         startFanPwmOutputs(fan_pwm_tim_, fan_pwm_channel_);
         fan_pwm_initialized_ = true;
         setFanPwmDuty(50);
@@ -153,7 +168,8 @@ void BmsManager::update(uint32_t now_ms)
 DaughterboardSummaryData BmsManager::getDaughterboardSummary() const
 {
     DaughterboardSummaryData copy{};
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return copy;
     }
     lockDaughterboards_();
@@ -165,7 +181,8 @@ DaughterboardSummaryData BmsManager::getDaughterboardSummary() const
 ModuleSummaryData BmsManager::getModuleSummary(uint8_t module_idx) const
 {
     ModuleSummaryData copy{};
-    if (daughterboards_ == nullptr || module_idx >= MotherboardConfig::MAX_MODULES) {
+    if (daughterboards_ == nullptr || module_idx >= MotherboardConfig::MAX_MODULES)
+    {
         return copy;
     }
     lockDaughterboards_();
@@ -196,7 +213,8 @@ float BmsManager::getPackVoltage_V() const
 
 bool BmsManager::hasValidData(uint32_t now_ms) const
 {
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return false;
     }
     lockDaughterboards_();
@@ -223,16 +241,26 @@ bool BmsManager::hasCriticalFault() const
 
 const char* BmsManager::getFaultName(FaultType fault) const
 {
-    switch (fault) {
-        case FaultType::NONE: return "NONE";
-        case FaultType::OVERVOLTAGE: return "OVERVOLTAGE";
-        case FaultType::UNDERVOLTAGE: return "UNDERVOLTAGE";
-        case FaultType::OVERTEMPERATURE: return "OVERTEMPERATURE";
-        case FaultType::CHARGE_OVERCURRENT: return "CHARGE_OVERCURRENT";
-        case FaultType::DISCHARGE_OVERCURRENT: return "DISCHARGE_OVERCURRENT";
-        case FaultType::FLEET_DATA_STALE: return "FLEET_DATA_STALE";
-        case FaultType::EMERGENCY_SHUTDOWN: return "EMERGENCY_SHUTDOWN";
-        default: return "UNKNOWN";
+    switch (fault)
+    {
+        case FaultType::NONE:
+            return "NONE";
+        case FaultType::OVERVOLTAGE:
+            return "OVERVOLTAGE";
+        case FaultType::UNDERVOLTAGE:
+            return "UNDERVOLTAGE";
+        case FaultType::OVERTEMPERATURE:
+            return "OVERTEMPERATURE";
+        case FaultType::CHARGE_OVERCURRENT:
+            return "CHARGE_OVERCURRENT";
+        case FaultType::DISCHARGE_OVERCURRENT:
+            return "DISCHARGE_OVERCURRENT";
+        case FaultType::FLEET_DATA_STALE:
+            return "FLEET_DATA_STALE";
+        case FaultType::EMERGENCY_SHUTDOWN:
+            return "EMERGENCY_SHUTDOWN";
+        default:
+            return "UNKNOWN";
     }
 }
 
@@ -244,36 +272,41 @@ BmsManager::BmsState BmsManager::getState() const
 
 const char* BmsManager::getStateName() const
 {
-    switch (state_) {
-        case BmsState::INIT: return "INIT";
-        case BmsState::IDLE: return "IDLE";
-        case BmsState::OPERATIONAL: return "OPERATIONAL";
-        case BmsState::FAULT: return "FAULT";
-        case BmsState::SHUTDOWN: return "SHUTDOWN";
-        default: return "UNKNOWN";
+    switch (state_)
+    {
+        case BmsState::INIT:
+            return "INIT";
+        case BmsState::IDLE:
+            return "IDLE";
+        case BmsState::OPERATIONAL:
+            return "OPERATIONAL";
+        case BmsState::FAULT:
+            return "FAULT";
+        case BmsState::SHUTDOWN:
+            return "SHUTDOWN";
+        default:
+            return "UNKNOWN";
     }
 }
 
 bool BmsManager::canTransitionTo(BmsState new_state) const
 {
     // Define valid state transitions
-    switch (state_) {
+    switch (state_)
+    {
         case BmsState::INIT:
             return new_state == BmsState::IDLE;
 
         case BmsState::IDLE:
-            return new_state == BmsState::OPERATIONAL ||
-                   new_state == BmsState::FAULT ||
+            return new_state == BmsState::OPERATIONAL || new_state == BmsState::FAULT ||
                    new_state == BmsState::SHUTDOWN;
 
         case BmsState::OPERATIONAL:
-            return new_state == BmsState::IDLE ||
-                   new_state == BmsState::FAULT ||
+            return new_state == BmsState::IDLE || new_state == BmsState::FAULT ||
                    new_state == BmsState::SHUTDOWN;
 
         case BmsState::FAULT:
-            return new_state == BmsState::IDLE ||
-                   new_state == BmsState::SHUTDOWN;
+            return new_state == BmsState::IDLE || new_state == BmsState::SHUTDOWN;
 
         case BmsState::SHUTDOWN:
             return false;  // Shutdown is terminal until reset
@@ -321,17 +354,21 @@ uint8_t BmsManager::getFanSpeed() const
     return fan_speed_percent_;
 }
 
-uint8_t BmsManager::getDaughterBoardStatusBitmap(uint32_t now_ms) const // Check for definition of valid and online consistency
+uint8_t BmsManager::getDaughterBoardStatusBitmap(
+    uint32_t now_ms) const  // Check for definition of valid and online consistency
 {
     uint8_t bitmap = 0;
-    if (!daughterboards_) {
+    if (!daughterboards_)
+    {
         return 0;
     }
     lockDaughterboards_();
     const uint32_t stale_ms = config_.data_stale_timeout_ms;
-    for (uint8_t i = 0; i < MotherboardConfig::MAX_MODULES; i++) {
+    for (uint8_t i = 0; i < MotherboardConfig::MAX_MODULES; i++)
+    {
         const auto& m = daughterboards_->moduleSnapshot(i);
-        if (m.valid && (now_ms - m.last_update_ms) <= stale_ms) {
+        if (m.valid && (now_ms - m.last_update_ms) <= stale_ms)
+        {
             bitmap |= (1u << i);
         }
     }
@@ -387,21 +424,28 @@ void BmsManager::updateCurrentMeasurements(uint32_t now_ms)
 {
     // Rate-limit sensor reads to keep loop cadence deterministic.
     if (battery_current_adc_ != nullptr &&
-        (now_ms - last_battery_current_update_ms_) >= config_.ads1115_read_period_ms) {
+        (now_ms - last_battery_current_update_ms_) >= config_.ads1115_read_period_ms)
+    {
         float adc_voltage_V;
         float adc_voltage_V2;
-        if (battery_current_adc_->readSingleEnded(config_.current_adc_channel, adc_voltage_V) == HAL_OK) {
+        if (battery_current_adc_->readSingleEnded(config_.current_adc_channel, adc_voltage_V) ==
+            HAL_OK)
+        {
             battery_current_low = convertAdcToCurrentLow(adc_voltage_V);
         }
-        if (battery_current_adc_->readSingleEnded(1, adc_voltage_V2) == HAL_OK) {
-			battery_current_high = convertAdcToCurrentHigh(adc_voltage_V2);
-		}
+        if (battery_current_adc_->readSingleEnded(1, adc_voltage_V2) == HAL_OK)
+        {
+            battery_current_high = convertAdcToCurrentHigh(adc_voltage_V2);
+        }
 
         // Low-range sensor saturates ~50 A; switch to the high-range reading at 45 A.
         static constexpr float kCurrentCrossover_A = 45.0f;
-        if (std::fabs(battery_current_low) >= kCurrentCrossover_A) {
+        if (std::fabs(battery_current_low) >= kCurrentCrossover_A)
+        {
             battery_current_A_ = battery_current_high;
-        } else {
+        }
+        else
+        {
             battery_current_A_ = battery_current_low;
         }
 
@@ -409,26 +453,31 @@ void BmsManager::updateCurrentMeasurements(uint32_t now_ms)
     }
 
     if (aux_current_monitor_ != nullptr &&
-        (now_ms - last_aux_current_update_ms_) >= config_.ina226_read_period_ms) {
+        (now_ms - last_aux_current_update_ms_) >= config_.ina226_read_period_ms)
+    {
         INA226::Measurement m;
         const HAL_StatusTypeDef st = aux_current_monitor_->readMeasurement(m);
-        if (st == HAL_OK) {
+        if (st == HAL_OK)
+        {
             aux_current_A_ = m.current_A - config_.aux_current_offset_A;
         }
         last_aux_current_update_ms_ = now_ms;
     }
 
     if (fan_current_monitor_ != nullptr &&
-        (now_ms - last_fan_current_update_ms_) >= config_.ina226_read_period_ms) {
+        (now_ms - last_fan_current_update_ms_) >= config_.ina226_read_period_ms)
+    {
         INA226::Measurement m;
-        if (fan_current_monitor_->readMeasurement(m) == HAL_OK) {
+        if (fan_current_monitor_->readMeasurement(m) == HAL_OK)
+        {
             fan_current_A_ = m.current_A;
         }
         last_fan_current_update_ms_ = now_ms;
     }
 
     // Update pack voltage from fleet data
-    if (daughterboards_ != nullptr) {
+    if (daughterboards_ != nullptr)
+    {
         lockDaughterboards_();
         const auto& summary = daughterboards_->summary();
         pack_voltage_V_ = summary.total_voltage_cV / 100.0f;
@@ -440,7 +489,8 @@ void BmsManager::updateFaults(uint32_t now_ms)
 {
     // Skip sensor fault detection if debug mode disables it.
     // Preserve latched EMERGENCY_SHUTDOWN so a CAN kill/shutdown still sticks.
-    if (config_.debug_mode.enabled && config_.debug_mode.disable_fault_detection) {
+    if (config_.debug_mode.enabled && config_.debug_mode.disable_fault_detection)
+    {
         active_faults_ &= static_cast<uint16_t>(FaultType::EMERGENCY_SHUTDOWN);
         return;
     }
@@ -453,22 +503,28 @@ void BmsManager::updateFaults(uint32_t now_ms)
     const bool temp_ok = fleet_ok && hasValidTemperatureData();
 
     // Voltage / thermal faults require fresh, fully-populated daughter telemetry
-    if (voltage_ok && checkOvervoltage()) {
+    if (voltage_ok && checkOvervoltage())
+    {
         detected |= static_cast<uint16_t>(FaultType::OVERVOLTAGE);
     }
-    if (voltage_ok && checkUndervoltage()) {
+    if (voltage_ok && checkUndervoltage())
+    {
         detected |= static_cast<uint16_t>(FaultType::UNDERVOLTAGE);
     }
-    if (temp_ok && checkOvertemperature()) {
+    if (temp_ok && checkOvertemperature())
+    {
         detected |= static_cast<uint16_t>(FaultType::OVERTEMPERATURE);
     }
-    if (checkChargeOvercurrent()) {
+    if (checkChargeOvercurrent())
+    {
         detected |= static_cast<uint16_t>(FaultType::CHARGE_OVERCURRENT);
     }
-    if (checkDischargeOvercurrent()) {
+    if (checkDischargeOvercurrent())
+    {
         detected |= static_cast<uint16_t>(FaultType::DISCHARGE_OVERCURRENT);
     }
-    if (checkDataStale(now_ms)) {
+    if (checkDataStale(now_ms))
+    {
         detected |= static_cast<uint16_t>(FaultType::FLEET_DATA_STALE);
     }
     unlockDaughterboards_();
@@ -476,7 +532,8 @@ void BmsManager::updateFaults(uint32_t now_ms)
     // Latch: once set, faults stay until clearFaults() (emergency never cleared here).
     active_faults_ |= detected;
 
-    if (hasCriticalFault()) {
+    if (hasCriticalFault())
+    {
         emergencyShutdown();
     }
 }
@@ -485,45 +542,57 @@ void BmsManager::updateStateMachine(uint32_t now_ms)
 {
     BmsState next_state = state_;
 
-    switch (state_) {
+    switch (state_)
+    {
         case BmsState::INIT:
             // Transition to IDLE after initialization
-            if ((now_ms - state_entry_time_ms_) > 100) {  // 100ms init delay
+            if ((now_ms - state_entry_time_ms_) > 100)
+            {  // 100ms init delay
                 next_state = BmsState::IDLE;
             }
             break;
 
         case BmsState::IDLE:
             // Auto-close when safe (no vehicle close command required).
-            if (!contactor_hold_open_ && canCloseContactors()) {
+            if (!contactor_hold_open_ && canCloseContactors())
+            {
                 next_state = BmsState::OPERATIONAL;
             }
-            if (active_faults_ != 0) {
+            if (active_faults_ != 0)
+            {
                 next_state = BmsState::FAULT;
             }
             break;
 
         case BmsState::OPERATIONAL:
             // Check for contactor open request
-            if (contactor_open_request_) {
+            if (contactor_open_request_)
+            {
                 next_state = BmsState::IDLE;
             }
             // Check for faults
-            if (active_faults_ != 0) {
+            if (active_faults_ != 0)
+            {
                 next_state = BmsState::FAULT;
             }
             break;
 
         case BmsState::FAULT:
             // Check if faults cleared and recovery time elapsed
-            if (active_faults_ == 0) {
-                if (fault_recovery_start_time_ms_ == 0) {
+            if (active_faults_ == 0)
+            {
+                if (fault_recovery_start_time_ms_ == 0)
+                {
                     fault_recovery_start_time_ms_ = now_ms;
-                } else if ((now_ms - fault_recovery_start_time_ms_) >= config_.fault_recovery_time_ms) {
+                }
+                else if ((now_ms - fault_recovery_start_time_ms_) >= config_.fault_recovery_time_ms)
+                {
                     next_state = BmsState::IDLE;
                     fault_recovery_start_time_ms_ = 0;
                 }
-            } else {
+            }
+            else
+            {
                 fault_recovery_start_time_ms_ = 0;  // Reset if fault returns
             }
             break;
@@ -534,7 +603,8 @@ void BmsManager::updateStateMachine(uint32_t now_ms)
     }
 
     // Perform state transition if needed
-    if (next_state != state_ && canTransitionTo(next_state)) {
+    if (next_state != state_ && canTransitionTo(next_state))
+    {
         exitState(state_);
         enterState(next_state, now_ms);
     }
@@ -547,7 +617,8 @@ void BmsManager::updateContactors(uint32_t now_ms)
 {
     // Any latched fault opens contactors; no faults closes them.
     // Faults latch in updateFaults() and clear only via clearFaults().
-    if (active_faults_ != 0) {
+    if (active_faults_ != 0)
+    {
         setContactorGpioState(false);
         setSecondContactorGpioState(false);
         contactors_closed_ = false;
@@ -556,12 +627,14 @@ void BmsManager::updateContactors(uint32_t now_ms)
     }
 
     // No faults: close first contactor now, second after the stagger delay.
-    if (contactor_stage_start_time_ms_ == 0) {
+    if (contactor_stage_start_time_ms_ == 0)
+    {
         contactor_stage_start_time_ms_ = now_ms;
     }
     setContactorGpioState(true);
 
-    if ((now_ms - contactor_stage_start_time_ms_) >= config_.contactor_stagger_delay_ms) {
+    if ((now_ms - contactor_stage_start_time_ms_) >= config_.contactor_stagger_delay_ms)
+    {
         setSecondContactorGpioState(true);
         contactors_closed_ = true;
     }
@@ -569,9 +642,10 @@ void BmsManager::updateContactors(uint32_t now_ms)
 
 void BmsManager::updateFans(uint32_t now_ms)
 {
-    (void)now_ms;  // Unused for now
+    (void) now_ms;  // Unused for now
 
-    if (daughterboards_ == nullptr || !fan_pwm_initialized_ || fan_pwm_tim_ == nullptr) {
+    if (daughterboards_ == nullptr || !fan_pwm_initialized_ || fan_pwm_tim_ == nullptr)
+    {
         return;
     }
 
@@ -580,20 +654,26 @@ void BmsManager::updateFans(uint32_t now_ms)
 
     // Calculate fan speed based on temperature
     uint8_t new_speed = 0;
-    if (highest_temp > MotherboardConfig::FAN_ON) {
-        if (highest_temp >= MotherboardConfig::FAN_MAX) {
+    if (highest_temp > MotherboardConfig::FAN_ON)
+    {
+        if (highest_temp >= MotherboardConfig::FAN_MAX)
+        {
             new_speed = 100;  // Max speed
-        } else {
+        }
+        else
+        {
             // Linear interpolation between fan_on_temp and fan_max_temp
             float temp_range = MotherboardConfig::FAN_MAX - MotherboardConfig::FAN_ON;
             float temp_above_min = highest_temp - MotherboardConfig::FAN_ON;
             new_speed = static_cast<uint8_t>((temp_above_min / temp_range) * 100.0f);
-            if (new_speed > 100) new_speed = 100;
+            if (new_speed > 100)
+                new_speed = 100;
         }
     }
 
     // Update fan speed if changed
-    if (new_speed != fan_speed_percent_) {
+    if (new_speed != fan_speed_percent_)
+    {
         setFanPwmDuty(new_speed);
         fan_speed_percent_ = new_speed;
     }
@@ -605,7 +685,8 @@ void BmsManager::enterState(BmsState new_state, uint32_t now_ms)
     state_ = new_state;
     state_entry_time_ms_ = now_ms;
 
-    switch (new_state) {
+    switch (new_state)
+    {
         case BmsState::INIT:
             // Initialization actions
             break;
@@ -637,33 +718,34 @@ void BmsManager::enterState(BmsState new_state, uint32_t now_ms)
 
 void BmsManager::exitState(BmsState old_state)
 {
-    (void)old_state;  // Unused for now
+    (void) old_state;  // Unused for now
     // Add exit actions if needed
 }
 
 void BmsManager::processState(BmsState state, uint32_t now_ms)
 {
-    (void)state;
-    (void)now_ms;
+    (void) state;
+    (void) now_ms;
     // Add per-state processing if needed
 }
 
 // ========== Private: Fault Detection ==========
 bool BmsManager::hasValidCellVoltageData() const
 {
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return false;
     }
     const auto& summary = daughterboards_->summary();
     // Defaults are 0 until VOLTAGE_EXTREMES arrives; reject incomplete samples.
-    return summary.highest_cell_mV > 0 &&
-           summary.lowest_cell_mV > 0 &&
+    return summary.highest_cell_mV > 0 && summary.lowest_cell_mV > 0 &&
            summary.highest_cell_mV >= summary.lowest_cell_mV;
 }
 
 bool BmsManager::hasValidTemperatureData() const
 {
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return false;
     }
     // Module/fleet default highTemp is -1000 until HIGH_TEMP arrives.
@@ -688,7 +770,7 @@ bool BmsManager::checkOvertemperature()
     return summary.highest_temp_C > config_.overtemp_C;
 }
 
-bool BmsManager::checkChargeOvercurrent() // Check current signs
+bool BmsManager::checkChargeOvercurrent()  // Check current signs
 {
     // Negative pack current = charging.
     return battery_current_A_ > config_.charge_overcurrent_A;
@@ -702,7 +784,8 @@ bool BmsManager::checkDischargeOvercurrent()
 
 bool BmsManager::checkDataStale(uint32_t now_ms)
 {
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return true;
     }
     return !daughterboards_->has_data(now_ms);
@@ -711,19 +794,14 @@ bool BmsManager::checkDataStale(uint32_t now_ms)
 // ========== Private: Current Measurement ==========
 float BmsManager::convertAdcToCurrentLow(float x)
 {
-    return (((((3.96652f*x
-              -28.7536f)*x
-              +78.1917f)*x
-              -98.0655f)*x
-              +92.6744f)*x
-              -72.9240f);
+    return (((((3.96652f * x - 28.7536f) * x + 78.1917f) * x - 98.0655f) * x + 92.6744f) * x -
+            72.9240f);
 }
 
 float BmsManager::convertAdcToCurrentHigh(float x)
 {
-    return 150.63f*x - 250.41f;
+    return 150.63f * x - 250.41f;
 }
-
 
 //float BmsManager::convertAdcToCurrent(float adc_voltage_V)
 //{
@@ -760,14 +838,18 @@ float BmsManager::convertAdcToCurrentHigh(float x)
 // ========== Private: Hardware Control ==========
 void BmsManager::setContactorGpioState(bool closed)
 {
-    if (contactor_gpio_port_ == nullptr) {
+    if (contactor_gpio_port_ == nullptr)
+    {
         return;  // GPIO not configured
     }
 
     GPIO_PinState pin_state;
-    if (contactor_gpio_active_high_) {
+    if (contactor_gpio_active_high_)
+    {
         pin_state = closed ? GPIO_PIN_SET : GPIO_PIN_RESET;
-    } else {
+    }
+    else
+    {
         pin_state = closed ? GPIO_PIN_RESET : GPIO_PIN_SET;
     }
 
@@ -776,27 +858,34 @@ void BmsManager::setContactorGpioState(bool closed)
 
 void BmsManager::setSecondContactorGpioState(bool closed)
 {
-    if (second_contactor_gpio_port_ == nullptr) {
+    if (second_contactor_gpio_port_ == nullptr)
+    {
         return;
     }
 
     GPIO_PinState pin_state;
-    if (second_contactor_gpio_active_high_) {
+    if (second_contactor_gpio_active_high_)
+    {
         pin_state = closed ? GPIO_PIN_SET : GPIO_PIN_RESET;
-    } else {
+    }
+    else
+    {
         pin_state = closed ? GPIO_PIN_RESET : GPIO_PIN_SET;
     }
 
     HAL_GPIO_WritePin(second_contactor_gpio_port_, second_contactor_gpio_pin_, pin_state);
 }
 
-void BmsManager::setFanPwmDuty(uint8_t percent) // Check redundancy with fan checks and setting fan_speed_percent_
+void BmsManager::setFanPwmDuty(
+    uint8_t percent)  // Check redundancy with fan checks and setting fan_speed_percent_
 {
-    if (!fan_pwm_initialized_ || fan_pwm_tim_ == nullptr) {
+    if (!fan_pwm_initialized_ || fan_pwm_tim_ == nullptr)
+    {
         return;
     }
 
-    if (percent > 100) {
+    if (percent > 100)
+    {
         percent = 100;
     }
 
@@ -806,7 +895,8 @@ void BmsManager::setFanPwmDuty(uint8_t percent) // Check redundancy with fan che
     fan_speed_percent_ = percent;
 }
 
-void BmsManager::setExternalContactorControl(bool enabled) // Need contactor control for driver integration
+void BmsManager::setExternalContactorControl(
+    bool enabled)  // Need contactor control for driver integration
 {
     external_contactor_control_ = enabled;
 }
@@ -827,11 +917,13 @@ void BmsManager::setFanPwmTimer(TIM_HandleTypeDef* tim, uint32_t channel)
 bool BmsManager::canCloseContactors() const
 {
     // Check all safety conditions before closing contactors
-    if (active_faults_ != 0) {
+    if (active_faults_ != 0)
+    {
         return false;  // No faults allowed
     }
 
-    if (daughterboards_ == nullptr) {
+    if (daughterboards_ == nullptr)
+    {
         return false;
     }
 
@@ -839,7 +931,8 @@ bool BmsManager::canCloseContactors() const
     lockDaughterboards_();
     const bool ok = daughterboards_->has_data(now_ms);
     unlockDaughterboards_();
-    if (!ok) {
+    if (!ok)
+    {
         return false;
     }
 
@@ -850,7 +943,8 @@ void BmsManager::emergencyShutdown()
 {
     active_faults_ |= static_cast<uint16_t>(FaultType::EMERGENCY_SHUTDOWN);
 
-    if (canTransitionTo(BmsState::SHUTDOWN)) {
+    if (canTransitionTo(BmsState::SHUTDOWN))
+    {
         exitState(state_);
         enterState(BmsState::SHUTDOWN, HAL_GetTick());
     }

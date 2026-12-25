@@ -21,13 +21,15 @@
 
 #if INA226_AVAILABLE
 
-class INA226 {
-public:
+class INA226
+{
+   public:
     // 7-bit base addresses (before HAL shift)
-    static constexpr uint8_t I2C_ADDR_DEVICE1 = 0x40;   // A0/A1 = GND, see datasheet
-    static constexpr uint8_t I2C_ADDR_DEVICE2 = 0x44;   // A1=Vcc, A0=GND
+    static constexpr uint8_t I2C_ADDR_DEVICE1 = 0x40;  // A0/A1 = GND, see datasheet
+    static constexpr uint8_t I2C_ADDR_DEVICE2 = 0x44;  // A1=Vcc, A0=GND
 
-    struct Measurement {
+    struct Measurement
+    {
         float shunt_V = 0.0f;
         float bus_V = 0.0f;
         float current_A = 0.0f;
@@ -47,7 +49,7 @@ public:
     HAL_StatusTypeDef writeConfig(uint16_t config);
     HAL_StatusTypeDef writeCalibration(uint16_t cal);
 
-private:
+   private:
     I2C_HandleTypeDef* hi2c_;
     uint8_t addr_;
 
@@ -55,7 +57,8 @@ private:
     float current_lsb_A_ = 0.0f;
     float power_lsb_W_ = 0.0f;
 
-    enum : uint8_t {
+    enum : uint8_t
+    {
         REG_CONFIG = 0x00,
         REG_SHUNT_V = 0x01,
         REG_BUS_V = 0x02,
@@ -72,7 +75,6 @@ private:
     HAL_StatusTypeDef readReg16(uint8_t reg, uint16_t& value);
     uint16_t computeCalibration(float shunt_res_ohm, float max_current_A);
 };
-
 
 #endif  // INA226_AVAILABLE
 

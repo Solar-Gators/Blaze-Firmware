@@ -32,12 +32,13 @@ struct CanTxStats
     uint32_t error;
 
     // Controller error state (CAN_ESR), refreshed every TX period
-    uint32_t bus_off_count;   // times the controller went bus-off (auto-recovers now)
+    uint32_t bus_off_count;  // times the controller went bus-off (auto-recovers now)
     bool bus_off;
     bool error_passive;
-    uint8_t tec;              // transmit error counter: climbs if nobody ACKs / bit errors
-    uint8_t rec;              // receive error counter
-    uint8_t last_error_code;  // 0 none, 1 stuff, 2 form, 3 ACK, 4 bit-recessive, 5 bit-dominant, 6 CRC
+    uint8_t tec;  // transmit error counter: climbs if nobody ACKs / bit errors
+    uint8_t rec;  // receive error counter
+    uint8_t
+        last_error_code;  // 0 none, 1 stuff, 2 form, 3 ACK, 4 bit-recessive, 5 bit-dominant, 6 CRC
 };
 CanTxStats getCanTxStats();
 

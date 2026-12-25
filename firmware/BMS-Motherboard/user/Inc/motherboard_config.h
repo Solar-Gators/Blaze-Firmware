@@ -14,7 +14,8 @@
 
 #include <cstdint>
 
-namespace MotherboardConfig {
+namespace MotherboardConfig
+{
 
 constexpr uint8_t MAX_MODULES = 3;
 constexpr uint8_t CELLS_IN_PARALLEL = 8;
@@ -73,7 +74,7 @@ constexpr float CURRENT_HYSTERESIS_A = 5.0f;
 
 // Current measurement (ADS1115 to current conversion)
 constexpr float CURRENT_SHUNT_RESISTANCE_OHM = 0.001f;  // Shunt resistance
-constexpr float CURRENT_GAIN = 1.0f;  // Current sense amplifier gain
+constexpr float CURRENT_GAIN = 1.0f;                    // Current sense amplifier gain
 }  // namespace MotherboardConfig
 
 #endif  //BLAZEFIRMWARE_MOTHERBOARD_CONFIG_H
