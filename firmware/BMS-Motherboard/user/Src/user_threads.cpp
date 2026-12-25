@@ -10,6 +10,16 @@
 // Watch `g_test` in the debugger (Live Watch) to see results.
 //
 
+/* For the SOC, this file is basically where everything comes together, and that part is in
+ * userLoggingTask. In essence, every 100 ms we read the current sensor through the ADS1115 over
+ * I2C, which has a low range and a high range, and currentBlended picks which one to use based on
+ * how much current is flowing. The cell voltages come from the daughterboards over CAN. Then we
+ * give the current and the daughterboard data to our StateOfCharge class, which runs the Extended
+ * Kalman Filter and gives us the SOC, how unsure it is, and if it is valid. We only update the
+ * SOC when the current reading worked, since a bad reading would throw off the estimate. The
+ * results go into g_test so we can watch them in the debugger, and for now we don't send the SOC
+ * over CAN or use it for any protection. */
+
 #include "user_threads.h"
 
 #include "cmsis_os.h"
@@ -18,6 +28,7 @@
 #include "BTS71040.h"
 #include "CanBus.h"
 #include "DaughterboardManager.h"
+#include "StateOfCharge.h"
 #include "main.h"
 
 extern FDCAN_HandleTypeDef hfdcan3;
@@ -49,6 +60,7 @@ struct TestStatus {
     float ain1_V;
     float current_low_A;
     float current_high_A;
+    float pack_current_A;
     bool adc_ok;
     uint32_t adc_err_count;
 
@@ -59,6 +71,10 @@ struct TestStatus {
     uint16_t low_cell_mV;
     float high_temp_C;
     uint16_t pack_voltage_cV;
+
+    bool soc_valid;
+    float soc_percent;
+    float soc_std_percent;
 
     uint8_t contactor_mask;  /* commanded GPIO: bit0 = IN0, bit1 = IN1 */
     bool contactors_closed;  /* close sequence finished, both commanded closed */
@@ -91,6 +107,7 @@ static Bts71040::Pins makeBts71040Pins() {
 
 static CanBus daughter_can(hfdcan3);
 static DaughterboardManager daughterboards;
+static StateOfCharge state_of_charge;
 
 static ADS1115 adc(&hi2c3, ADS1115::Addr7::GND, ADS1115::Pga::FS_4_096V, ADS1115::DataRate::SPS_128);
 static Bts71040 bts71040(&hspi1, makeBts71040Pins());
@@ -368,6 +385,12 @@ void userLoggingTask(void* argument)
                 adcv1 = v1;
                 adc_current_low = currentLow(v0);
                 adc_current_high = currentHigh(v1);
+                const float pack_current = currentBlended(adc_current_low, adc_current_high);
+                g_test.pack_current_A = pack_current;
+                state_of_charge.update(now, pack_current, daughterboards);
+                g_test.soc_valid = state_of_charge.isValid();
+                g_test.soc_percent = state_of_charge.percent();
+                g_test.soc_std_percent = state_of_charge.stdDevPercent();
             } else {
                 g_test.adc_err_count = g_test.adc_err_count + 1;
             }
