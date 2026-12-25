@@ -121,14 +121,14 @@ void sendStatusMessage()
 
     const uint8_t faults = CanTestSkipFaultChecks ? 0u : v.faults;
 
-    sendFrame(CanFrames::encodeVoltageExtremes(clampMv(v.max_mv), clampMv(v.min_mv), v.min_idx,
-                                               v.max_idx, faults));
+    sendFrame(CanFrames::encodeVoltageExtremes(
+        clampMv(v.max_mv), clampMv(v.min_mv), v.min_idx, v.max_idx, faults));
 
     sendFrame(CanFrames::encodeHighTemp(have_temps ? tempOrSentinel(t.max_c) : CanFrames::NO_TEMP_C,
                                         have_temps ? t.max_idx : 0));
 
-    sendFrame(CanFrames::encodeAverages(have_temps ? tempOrSentinel(t.avg_c) : CanFrames::NO_TEMP_C,
-                                        clampMv(v.avg_mv), NumCells));
+    sendFrame(CanFrames::encodeAverages(
+        have_temps ? tempOrSentinel(t.avg_c) : CanFrames::NO_TEMP_C, clampMv(v.avg_mv), NumCells));
 }
 
 }  // namespace bmsdaughter

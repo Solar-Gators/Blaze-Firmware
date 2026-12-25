@@ -24,10 +24,12 @@
 
 #if ADS1115_AVAILABLE
 
-class ADS1115 {
-public:
+class ADS1115
+{
+   public:
     // 7-bit I2C addresses (ADDR pin wiring); HAL uses addr << 1.
-    enum class Addr7 : uint8_t {
+    enum class Addr7 : uint8_t
+    {
         GND = 0x48,
         VDD = 0x49,
         SDA = 0x4A,
@@ -35,7 +37,8 @@ public:
     };
 
     // PGA full-scale ranges → bits [11:9] in config register
-    enum class Pga : uint8_t {
+    enum class Pga : uint8_t
+    {
         FS_6_144V = 0,
         FS_4_096V = 1,
         FS_2_048V = 2,
@@ -44,7 +47,8 @@ public:
         FS_0_256V = 5
     };
 
-    enum class DataRate : uint8_t {
+    enum class DataRate : uint8_t
+    {
         SPS_8 = 0,
         SPS_16 = 1,
         SPS_32 = 2,
@@ -55,7 +59,9 @@ public:
         SPS_860 = 7
     };
 
-    ADS1115(I2C_HandleTypeDef* hi2c, Addr7 addr7 = Addr7::GND, Pga pga = Pga::FS_4_096V,
+    ADS1115(I2C_HandleTypeDef* hi2c,
+            Addr7 addr7 = Addr7::GND,
+            Pga pga = Pga::FS_4_096V,
             DataRate dr = DataRate::SPS_128);
 
     HAL_StatusTypeDef init();
@@ -65,14 +71,15 @@ public:
     void setPga(Pga pga);
     void setDataRate(DataRate dr);
 
-private:
+   private:
     I2C_HandleTypeDef* hi2c_;
     uint8_t addr8_;
     Pga pga_;
     DataRate dr_;
     float full_scale_V_;
 
-    enum : uint8_t {
+    enum : uint8_t
+    {
         REG_CONVERSION = 0x00,
         REG_CONFIG = 0x01,
         REG_LO_THRESH = 0x02,

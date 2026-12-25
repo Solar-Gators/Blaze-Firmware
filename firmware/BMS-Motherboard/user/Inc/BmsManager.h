@@ -5,22 +5,24 @@
 #ifndef BLAZEFIRMWARE_BMSMANAGER_H
 #define BLAZEFIRMWARE_BMSMANAGER_H
 
-#include "daughterboard_summary.h"
-#include "DaughterboardManager.h"
-#include "motherboard_config.h"
-#include "cmsis_os.h"
-#include "stm32g4xx_hal.h"
-#include "ADS1115.h"
-#include "INA226.h"
-
 #include <cstdint>
+
+#include "cmsis_os.h"
+
+#include "stm32g4xx_hal.h"
+
+#include "ADS1115.h"
+#include "DaughterboardManager.h"
+#include "INA226.h"
+#include "daughterboard_summary.h"
+#include "motherboard_config.h"
 
 struct Contactors
 {
     // Hardware control interfaces
     GPIO_TypeDef* contactor_gpio_port_;  // GPIO port for contactor control
     uint16_t contactor_gpio_pin_;        // GPIO pin for contactor control
-    bool contactor_gpio_active_high_;  // Default: high = closed
+    bool contactor_gpio_active_high_;    // Default: high = closed
     GPIO_TypeDef* second_contactor_gpio_port_;
     uint16_t second_contactor_gpio_pin_;
     bool second_contactor_gpio_active_high_;
@@ -36,9 +38,11 @@ struct Contactors
     uint32_t contactor_close_time_ms_;
 };
 
-class BmsManager {
-public:
-    enum class FaultType : uint16_t {
+class BmsManager
+{
+   public:
+    enum class FaultType : uint16_t
+    {
         NONE = 0,
         OVERVOLTAGE = 1 << 0,
         UNDERVOLTAGE = 1 << 1,
@@ -51,7 +55,8 @@ public:
         EMERGENCY_SHUTDOWN = 1 << 8,
     };
 
-    enum class BmsState {
+    enum class BmsState
+    {
         INIT,
         IDLE,
         OPERATIONAL,
@@ -59,11 +64,13 @@ public:
         SHUTDOWN,
     };
 
-    struct Config {
+    struct Config
+    {
         // Voltage thresholds
         uint16_t cell_overvoltage_mV = MotherboardConfig::CELL_OVERVOLTAGE_MV;
         uint16_t cell_undervoltage_mV = MotherboardConfig::CELL_UNDERVOLTAGE_MV;
-        uint16_t cell_imbalance_mV = MotherboardConfig::CELL_IMBALANCE_MV;  // Max difference between cells
+        uint16_t cell_imbalance_mV =
+            MotherboardConfig::CELL_IMBALANCE_MV;  // Max difference between cells
 
         // Temperature thresholds
         float overtemp_C = MotherboardConfig::OVERTEMP_C;
@@ -84,7 +91,8 @@ public:
         uint32_t ina226_read_period_ms = MotherboardConfig::INA226_READ_PERIOD_MS;
 
         uint8_t current_adc_channel = MotherboardConfig::CURRENT_ADC_CHANNEL;
-        float current_shunt_resistance_ohm = MotherboardConfig::CURRENT_SHUNT_RESISTANCE_OHM;  // Shunt resistance
+        float current_shunt_resistance_ohm =
+            MotherboardConfig::CURRENT_SHUNT_RESISTANCE_OHM;   // Shunt resistance
         float current_gain = MotherboardConfig::CURRENT_GAIN;  // Current sense amplifier gain
         float current_offset_V = MotherboardConfig::CURRENT_OFFSET_V;
         /** INA226 aux (buck) zero offset in amps; subtract from raw reading. */
@@ -92,7 +100,8 @@ public:
 
         uint32_t contactor_stagger_delay_ms = MotherboardConfig::CONTACTOR_STAGGER_DELAY_MS;
 
-        struct DebugMode {
+        struct DebugMode
+        {
             bool enabled = false;
             bool force_contactors_closed = false;
             bool disable_fault_detection = false;
@@ -153,7 +162,7 @@ public:
     void setExternalContactorControl(bool enabled);
     void setReportedContactorsClosed(bool closed);
 
-private:
+   private:
     void updateFaults(uint32_t now_ms);
     void updateStateMachine(uint32_t now_ms);
     void updateContactors(uint32_t now_ms);
@@ -181,7 +190,6 @@ private:
 
     void setContactorGpioState(bool closed);
     void setSecondContactorGpioState(bool closed);
-
 
     bool canCloseContactors() const;
     void emergencyShutdown();

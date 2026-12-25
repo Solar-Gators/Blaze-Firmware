@@ -5,11 +5,12 @@
 #ifndef BLAZEFIRMWARE_CANBUS_H
 #define BLAZEFIRMWARE_CANBUS_H
 
+#include <cstddef>
+#include <cstdint>
+
 #include "stm32g4xx_hal.h"
 
 #include <array>
-#include <cstddef>
-#include <cstdint>
 
 /**
  * STM32G4 FDCAN peripheral used for normal ISO 11898-1 classic CAN (11/29-bit, DLC ≤ 8).
@@ -21,18 +22,27 @@
  * RX: HAL_FDCAN_RxFifo0Callback (CanBus.cpp) dispatches to the matching instance; TX is polling.
  * configureFilterStdMask() needs Init.StdFiltersNbr > 0 in Cube if you use it.
  */
-class CanBus {
-public:
-    enum class Result : uint8_t { Ok, Busy, Error, Timeout, NoMailboxes };
+class CanBus
+{
+   public:
+    enum class Result : uint8_t
+    {
+        Ok,
+        Busy,
+        Error,
+        Timeout,
+        NoMailboxes
+    };
 
     /** One received/transmitted frame (classic or FD). */
-    struct Frame {
+    struct Frame
+    {
         uint32_t id = 0;  // 11-bit if !extended, else 29-bit
         bool extended = false;
         bool rtr = false;
-        bool fd = false;  // false = ISO 11898-1 classic; true = CAN FD
-        bool brs = false; // bit rate switch in data phase (only for FD)
-        uint8_t len = 0;  // bytes stored in data[] (0..64)
+        bool fd = false;   // false = ISO 11898-1 classic; true = CAN FD
+        bool brs = false;  // bit rate switch in data phase (only for FD)
+        uint8_t len = 0;   // bytes stored in data[] (0..64)
         std::array<uint8_t, 64> data{};
         uint32_t timestamp = 0;
     };
@@ -43,7 +53,6 @@ public:
 
     /** Call after MX_FDCANx_Init, before start(). Accept non-matching std/ext into FIFO0. */
     bool configureFilterAcceptAll();
-
 
     /**
      * Standard-ID mask filter → FIFO0. Requires Init.StdFiltersNbr > 0 in CubeMX.
@@ -62,8 +71,14 @@ public:
     Result sendExt(uint32_t id, const std::array<uint8_t, 8>& p, uint8_t len, bool rtr = false);
 
     // ---- TX: CAN FD data (len up to 64; DLC rounded to FD sizes 12/16/…/64) ----
-    Result sendFdStd(uint16_t id, const uint8_t* payload, uint8_t len, bool bit_rate_switch = false);
-    Result sendFdExt(uint32_t id, const uint8_t* payload, uint8_t len, bool bit_rate_switch = false);
+    Result sendFdStd(uint16_t id,
+                     const uint8_t* payload,
+                     uint8_t len,
+                     bool bit_rate_switch = false);
+    Result sendFdExt(uint32_t id,
+                     const uint8_t* payload,
+                     uint8_t len,
+                     bool bit_rate_switch = false);
 
     /** Encode TX from Frame (classic if !fd, FD if fd). */
     Result send(const Frame& tx);
@@ -85,7 +100,7 @@ public:
     FDCAN_HandleTypeDef* busHandle() { return &h_; }
     const FDCAN_HandleTypeDef* busHandle() const { return &h_; }
 
-private:
+   private:
     FDCAN_HandleTypeDef& h_;
 
     std::array<Frame, RX_CAPACITY> rx_{};
@@ -100,7 +115,8 @@ private:
     static CanBus* s_instances_[kMaxInstances_];
     static uint8_t s_instance_count_;
 
-    static constexpr uint8_t idx_next(uint8_t i) {
+    static constexpr uint8_t idx_next(uint8_t i)
+    {
         return static_cast<uint8_t>((i + 1) & (RX_CAPACITY - 1));
     }
 
