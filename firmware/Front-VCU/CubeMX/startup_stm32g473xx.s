@@ -1,8 +1,8 @@
 /**
   ******************************************************************************
-  * @file      startup_stm32g483xx.s
+  * @file      startup_stm32g473xx.s
   * @author    MCD Application Team
-  * @brief     STM32G483xx devices vector table GCC toolchain.
+  * @brief     STM32G473xx devices vector table GCC toolchain.
   *            This module performs:
   *                - Set the initial SP
   *                - Set the initial PC == Reset_Handler,
@@ -61,7 +61,7 @@ defined in linker script */
 Reset_Handler:
   ldr   r0, =_estack
   mov   sp, r0          /* set stack pointer */
-
+  
 /* Call the clock system initialization function.*/
     bl  SystemInit
 
@@ -95,7 +95,6 @@ FillZerobss:
 LoopFillZerobss:
   cmp r2, r4
   bcc FillZerobss
-
 
 /* Call static constructors */
     bl __libc_init_array
@@ -233,7 +232,7 @@ g_pfnVectors:
 	.word	I2C4_EV_IRQHandler
 	.word	I2C4_ER_IRQHandler
 	.word	SPI4_IRQHandler
-	.word	AES_IRQHandler
+	.word	0
 	.word	FDCAN2_IT0_IRQHandler
 	.word	FDCAN2_IT1_IRQHandler
 	.word	FDCAN3_IT0_IRQHandler
@@ -518,9 +517,6 @@ g_pfnVectors:
 
 	.weak	SPI4_IRQHandler
 	.thumb_set SPI4_IRQHandler,Default_Handler
-
-	.weak	AES_IRQHandler
-	.thumb_set AES_IRQHandler,Default_Handler
 
 	.weak	FDCAN2_IT0_IRQHandler
 	.thumb_set FDCAN2_IT0_IRQHandler,Default_Handler
