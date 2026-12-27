@@ -14,7 +14,8 @@
 
 #include <array>
 
-struct ModuleData {
+struct ModuleData
+{
     float highTemp = -1000.0f;
     float avgTemp = 0.0f;
     uint8_t highTempID = 0;
@@ -35,14 +36,16 @@ struct ModuleData {
     void clear();
 };
 
-struct IdMapElement {
+struct IdMapElement
+{
     uint16_t can_id = 0;
     uint8_t index = 0;
     bool used = false;
 };
 
-class DaughterboardManager {
-public:
+class DaughterboardManager
+{
+   public:
     DaughterboardManager();
 
     bool registerDaughter(uint16_t can_id, uint8_t index);
@@ -59,7 +62,7 @@ public:
     const ModuleSummaryData& moduleSnapshot(uint8_t idx) const { return module_snapshots_[idx]; }
     bool has_data(uint32_t now_ms) const { return summary_cache_.is_online(now_ms); }
 
-private:
+   private:
     void refreshSummaryCache(uint32_t now_ms);
     /** Map RX frame to modules_[] index using registerDaughter(); -1 if unknown. Classic CAN only. */
     int daughterSlotForCanId_(const CanBus::Frame& msg) const;

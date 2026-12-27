@@ -2,9 +2,11 @@
 
 #include <cstring>
 
-namespace CanFrames {
+namespace CanFrames
+{
 
-Frame encodeHighTemp(float highTemp, uint8_t highIndex) {
+Frame encodeHighTemp(float highTemp, uint8_t highIndex)
+{
     Frame f{};
     f.data[0] = HIGH_TEMP;
     std::memcpy(&f.data[1], &highTemp, 4);
@@ -12,8 +14,12 @@ Frame encodeHighTemp(float highTemp, uint8_t highIndex) {
     return f;
 }
 
-Frame encodeVoltageExtremes(uint16_t highV, uint16_t lowV, uint8_t lowIdx, uint8_t highIdx,
-                            uint8_t faults) {
+Frame encodeVoltageExtremes(uint16_t highV,
+                            uint16_t lowV,
+                            uint8_t lowIdx,
+                            uint8_t highIdx,
+                            uint8_t faults)
+{
     Frame f{};
     f.data[0] = VOLTAGE_EXTREMES;
     f.data[1] = highV & 0xFF;
@@ -26,7 +32,8 @@ Frame encodeVoltageExtremes(uint16_t highV, uint16_t lowV, uint8_t lowIdx, uint8
     return f;
 }
 
-Frame encodeAverages(float avgTemp, uint16_t avgVoltage, uint8_t numCells) {
+Frame encodeAverages(float avgTemp, uint16_t avgVoltage, uint8_t numCells)
+{
     Frame f{};
     f.data[0] = AVERAGES;
     std::memcpy(&f.data[1], &avgTemp, 4);
@@ -36,12 +43,15 @@ Frame encodeAverages(float avgTemp, uint16_t avgVoltage, uint8_t numCells) {
     return f;
 }
 
-uint8_t getType(const uint8_t* data) {
+uint8_t getType(const uint8_t* data)
+{
     return data[0];
 }
 
-bool decodeHighTemp(const uint8_t* data, float& temp, uint8_t& idx) {
-    if (data[0] != HIGH_TEMP) {
+bool decodeHighTemp(const uint8_t* data, float& temp, uint8_t& idx)
+{
+    if (data[0] != HIGH_TEMP)
+    {
         return false;
     }
     std::memcpy(&temp, &data[1], 4);
@@ -49,9 +59,15 @@ bool decodeHighTemp(const uint8_t* data, float& temp, uint8_t& idx) {
     return true;
 }
 
-bool decodeVoltageExtremes(const uint8_t* data, uint16_t& highV, uint16_t& lowV, uint8_t& lowIdx,
-                            uint8_t& highIdx, uint8_t& faults) {
-    if (data[0] != VOLTAGE_EXTREMES) {
+bool decodeVoltageExtremes(const uint8_t* data,
+                           uint16_t& highV,
+                           uint16_t& lowV,
+                           uint8_t& lowIdx,
+                           uint8_t& highIdx,
+                           uint8_t& faults)
+{
+    if (data[0] != VOLTAGE_EXTREMES)
+    {
         return false;
     }
     highV = static_cast<uint16_t>((static_cast<uint16_t>(data[2]) << 8) | data[1]);
@@ -62,8 +78,10 @@ bool decodeVoltageExtremes(const uint8_t* data, uint16_t& highV, uint16_t& lowV,
     return true;
 }
 
-bool decodeAverages(const uint8_t* data, float& avgTemp, uint16_t& avgVoltage, uint8_t& numCells) {
-    if (data[0] != AVERAGES) {
+bool decodeAverages(const uint8_t* data, float& avgTemp, uint16_t& avgVoltage, uint8_t& numCells)
+{
+    if (data[0] != AVERAGES)
+    {
         return false;
     }
     std::memcpy(&avgTemp, &data[1], 4);

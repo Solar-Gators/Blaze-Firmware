@@ -32,6 +32,21 @@ The task does not currently implement battery monitoring, protection logic,
 contactor control, or communication behavior. Peripheral configuration alone
 does not establish these capabilities.
 
+## State of Charge
+
+`StateOfCharge` estimates pack-average SOC with an extended Kalman filter
+(`SocEkf`, ported from the MATLAB `soc_ekf.m`). It runs in the logging task,
+once per ADS1115 current sample (about 100 ms), and is visible as
+`g_test.soc_percent` in the debugger. It is not used for protection and is not
+sent on CAN.
+
+- Inputs: pack current (positive = discharge) and the mean cell voltage from
+  online daughterboards.
+- Assumed pack: 8 cells in parallel. Series count comes from the daughterboards.
+- Tuning and cell tables: `user/Inc/SocParams.h`. The tables are simulated
+  Molicel P50B data until the real cell is characterized.
+- Not verified on hardware: current sign, cell type and OCV curve.
+
 ## Directory Layout
 
 ```text

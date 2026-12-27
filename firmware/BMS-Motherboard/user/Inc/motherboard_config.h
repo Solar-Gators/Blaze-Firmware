@@ -2,14 +2,23 @@
 // Created by lucas on 11/23/2026.
 //
 
+/* This file has the constants for the BMS motherboard, and the ones our SOC uses are MAX_MODULES
+ * and CELLS_IN_PARALLEL. MAX_MODULES is basically the most daughterboards we can have, and
+ * CELLS_IN_PARALLEL is how many cells share the pack current. Our Extended Kalman Filter only
+ * models a single cell, so we have to divide the pack current by this to get the current in one
+ * cell. If this number is wrong, the SOC will go up and down at the wrong speed, so if the pack
+ * layout ever changes we have to change this too. */
+
 #ifndef BLAZEFIRMWARE_MOTHERBOARD_CONFIG_H
 #define BLAZEFIRMWARE_MOTHERBOARD_CONFIG_H
 
 #include <cstdint>
 
-namespace MotherboardConfig {
+namespace MotherboardConfig
+{
 
 constexpr uint8_t MAX_MODULES = 3;
+constexpr uint8_t CELLS_IN_PARALLEL = 8;
 constexpr uint32_t PWM_PERIOD_MS = 639;
 constexpr float FAN_ON = 25.0f;
 constexpr float FAN_MAX = 40.0f;
@@ -65,7 +74,7 @@ constexpr float CURRENT_HYSTERESIS_A = 5.0f;
 
 // Current measurement (ADS1115 to current conversion)
 constexpr float CURRENT_SHUNT_RESISTANCE_OHM = 0.001f;  // Shunt resistance
-constexpr float CURRENT_GAIN = 1.0f;  // Current sense amplifier gain
+constexpr float CURRENT_GAIN = 1.0f;                    // Current sense amplifier gain
 }  // namespace MotherboardConfig
 
 #endif  //BLAZEFIRMWARE_MOTHERBOARD_CONFIG_H
